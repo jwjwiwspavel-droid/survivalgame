@@ -30,7 +30,7 @@ static func detonate(tree: SceneTree, parent: Node, pos: Vector3, radius: float,
 			continue
 		var d: float = z.global_position.distance_to(pos + Vector3(0, 0.9, 0))
 		if d < radius:
-			z.take_hit(dmg * (1.0 - d / radius), Vector3.ZERO, 1.0, shooter)
+			z.take_hit(dmg * (1.0 - d / radius), Vector3.ZERO, 1.0, shooter, pos)
 	_damage_barrels(tree, pos, radius, dmg)
 	_damage_player(tree.get_first_node_in_group("player"), pos, radius)
 	# второй игрок: если бросил хост, его аватар тоже получает урон; если бросил клиент —

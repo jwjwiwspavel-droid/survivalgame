@@ -81,12 +81,12 @@ func apply_state(d: Dictionary) -> void:
 
 
 ## Удар второго игрока: считает хост, с id стрелявшего для наград.
-func hit_from_net(slot: int, amount: float, at: Vector3, head_mult: float, shooter: int) -> void:
+func hit_from_net(slot: int, amount: float, at: Vector3, head_mult: float, shooter: int, source: Vector3) -> void:
 	if slot < 0 or slot >= pool.size():
 		return
 	var z = pool[slot]
 	if z.active:
-		z.take_hit(amount, at, head_mult, shooter)
+		z.take_hit(amount, at, head_mult, shooter, source)
 
 
 ## Центр внимания волны: между игроками, если их двое.

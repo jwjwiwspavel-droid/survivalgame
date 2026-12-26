@@ -9,7 +9,7 @@ const SIZE := 170.0
 const FOG_SHADER := """shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 uniform float amount = 0.0;
-uniform vec3 fog_color = vec3(0.82, 0.84, 0.86);
+uniform vec3 fog_color : source_color = vec3(0.82, 0.84, 0.86);
 varying vec3 wpos;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -21,7 +21,7 @@ void fragment() {
 	float n = 0.5 + 0.25 * sin(p.x * 2.1 + TIME * 0.2 + sin(p.y * 1.7))
 		+ 0.25 * sin(p.y * 2.7 - TIME * 0.15 + cos(p.x * 1.3));
 	ALBEDO = fog_color;
-	ALPHA = amount * edge * (0.3 + 0.5 * n);
+	ALPHA = amount * edge * (0.1 + 0.34 * n);
 }
 """
 
@@ -54,6 +54,11 @@ func _process(_delta: float) -> void:
 		global_position = Vector3(follow.global_position.x, HEIGHT, follow.global_position.z)
 	_mesh.visible = enabled and amount > 0.01
 	_mat.set_shader_parameter("amount", amount)
+
+
+## Цвет пелены: днём белёсая, ночью тёмно-синяя.
+func tint(color: Color) -> void:
+	_mat.set_shader_parameter("fog_color", color)
 
 
 func _check_quality() -> void:

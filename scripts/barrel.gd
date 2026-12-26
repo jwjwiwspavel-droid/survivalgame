@@ -66,7 +66,7 @@ func _add(mesh: Mesh, pos: Vector3, mat: Material) -> void:
 
 
 ## Попадание пули: бочка тратит прочность; при нуле взрывается. Возвращает true, если взорвалась.
-func take_hit(amount: float, at: Vector3 = Vector3.ZERO, _head_mult: float = 1.0) -> bool:
+func take_hit(amount: float, at: Vector3 = Vector3.ZERO, _head_mult: float = 1.0, _shooter: int = 1, _source: Vector3 = Vector3.ZERO) -> bool:
 	if broken:
 		return false
 	last_headshot = false

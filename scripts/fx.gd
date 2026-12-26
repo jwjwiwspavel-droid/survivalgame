@@ -2,6 +2,13 @@ extends Node3D
 ## Эффекты: брызги крови и звуки зомби. Всё генерируется кодом, пулы фиксированного размера.
 
 const RATE := 22050
+const SettingsScript := preload("res://scripts/settings.gd")
+const MeshKit := preload("res://scripts/meshkit.gd")
+const Body := preload("res://scripts/zombie_body.gd")
+# сколько оторванных кусков и пятен крови лежит одновременно: по качеству графики
+const GIB_LIMIT := [0, 8, 16]
+const SPLAT_LIMIT := [10, 24, 40]
+const GIB_LIFE := 10.0
 
 var player
 var spawner
@@ -20,6 +27,11 @@ var dig_i := 0
 var boom_players: Array = []
 var boom_i := 0
 var boom_sound: AudioStreamWAV
+var gibs: Array = []
+var gib_i := 0
+var splats: Array = []
+var splat_i := 0
+var splat_meshes: Array = []
 
 
 func _ready() -> void:
@@ -137,12 +149,139 @@ func _ready() -> void:
 	add_child(mist)
 
 
-func blood(pos: Vector3, big: bool) -> void:
+func blood(pos: Vector3, big: bool, dir: Vector3 = Vector3.ZERO) -> void:
 	var p: CPUParticles3D = bursts[burst_i]
 	burst_i = (burst_i + 1) % bursts.size()
 	p.global_position = pos
 	p.scale_amount_max = 2.6 if big else 1.6
+	# брызги летят по ходу пули
+	p.direction = (dir + Vector3(0, 0.45, 0)).normalized() if dir != Vector3.ZERO else Vector3.UP
+	p.spread = 40.0 if dir != Vector3.ZERO else 75.0
 	p.restart()
+	if dir != Vector3.ZERO and randf() < (0.7 if big else 0.3):
+		var flat := Vector3(dir.x, 0.0, dir.z) * randf_range(0.4, 1.7)
+		splat(pos + flat, randf_range(0.18, 0.4) * (1.5 if big else 1.0))
+
+
+## Пятно крови на земле. Старые пятна переиспользуются.
+func splat(pos: Vector3, size: float) -> void:
+	var limit: int = SPLAT_LIMIT[SettingsScript.quality]
+	if splat_meshes.is_empty():
+		_make_splat_meshes()
+	var mi: MeshInstance3D
+	if splats.size() < limit:
+		mi = MeshInstance3D.new()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 60.0
+		add_child(mi)
+		splats.append(mi)
+	else:
+		splat_i = (splat_i + 1) % splats.size()
+		mi = splats[splat_i]
+	mi.mesh = splat_meshes[randi() % splat_meshes.size()]
+	# чуть разная высота, чтобы пятна не мерцали друг на друге
+	mi.global_position = Vector3(pos.x, Body.ground_height(pos) + 0.004 + randf() * 0.006, pos.z)
+	mi.rotation.y = randf() * TAU
+	mi.scale = Vector3(size, 1.0, size)
+
+
+func _make_splat_meshes() -> void:
+	var col := Color(0.24, 0.0, 0.01)
+	for v in 4:
+		var k := MeshKit.new()
+		var pts := []
+		for i in 14:
+			var a := TAU * float(i) / 14.0
+			var r := randf_range(0.35, 1.0)
+			pts.append(Vector3(cos(a) * r, 0.0, sin(a) * r))
+		for i in 14:
+			k.triangle(Vector3.ZERO, pts[i], pts[(i + 1) % 14], col, Vector3.UP)
+		# отдельные капли вокруг
+		for i in 6:
+			var a := randf() * TAU
+			var c := Vector3(cos(a), 0.0, sin(a)) * randf_range(1.0, 1.7)
+			var r := randf_range(0.05, 0.16)
+			for j in 6:
+				var a0 := TAU * float(j) / 6.0
+				var a1 := TAU * float(j + 1) / 6.0
+				k.triangle(c, c + Vector3(cos(a0), 0, sin(a0)) * r, c + Vector3(cos(a1), 0, sin(a1)) * r, col, Vector3.UP)
+		splat_meshes.append(k.build(MeshKit.material(0.2, 0.0)))
+
+
+## Оторванная конечность: pieces — [меш, положение внутри куска], xf — где был сустав,
+## length — расстояние от сустава до середины куска (вокруг неё он вращается).
+func gib(pieces: Array, xf: Transform3D, vel: Vector3, length: float) -> void:
+	var limit: int = GIB_LIMIT[SettingsScript.quality]
+	if limit == 0:
+		return
+	var g: Dictionary
+	if gibs.size() < limit:
+		var n := Node3D.new()
+		add_child(n)
+		g = {"node": n, "parts": []}
+		for i in 2:
+			var mi := MeshInstance3D.new()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			n.add_child(mi)
+			g["parts"].append(mi)
+		gibs.append(g)
+	else:
+		gib_i = (gib_i + 1) % gibs.size()
+		g = gibs[gib_i]
+	for i in 2:
+		var mi: MeshInstance3D = g["parts"][i]
+		mi.visible = i < pieces.size()
+		if mi.visible:
+			mi.mesh = pieces[i][0]
+			var local: Transform3D = pieces[i][1]
+			local.origin.y += length
+			mi.transform = local
+	var node: Node3D = g["node"]
+	var center := xf * Vector3(0, -length, 0)
+	node.global_transform = Transform3D(xf.basis, center)
+	node.visible = true
+	g["vel"] = vel
+	g["spin"] = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+	g["speed"] = randf_range(6.0, 12.0)
+	g["t"] = 0.0
+	g["size"] = xf.basis.get_scale().x
+	g["landed"] = false
+
+
+func _update_gibs(delta: float) -> void:
+	for g in gibs:
+		var node: Node3D = g["node"]
+		if not node.visible:
+			continue
+		g["t"] += delta
+		var t: float = g["t"]
+		if t > GIB_LIFE:
+			node.visible = false
+			continue
+		var size: float = g["size"]
+		if t > GIB_LIFE - 1.0:
+			node.scale = Vector3.ONE * size * (GIB_LIFE - t)
+		var vel: Vector3 = g["vel"]
+		var floor_y := Body.ground_height(node.global_position) + 0.07
+		if vel == Vector3.ZERO:
+			continue
+		vel.y -= 13.0 * delta
+		var p: Vector3 = node.global_position + vel * delta
+		node.rotate(g["spin"], g["speed"] * delta)
+		if p.y <= floor_y and vel.y < 0.0:
+			p.y = floor_y
+			if not g["landed"]:
+				g["landed"] = true
+				splat(p, randf_range(0.25, 0.45))
+			vel = Vector3(vel.x * 0.45, -vel.y * 0.25, vel.z * 0.45)
+			g["speed"] *= 0.4
+			if vel.length() < 0.8:
+				vel = Vector3.ZERO
+				# ложится плашмя: ось конечности горизонтально
+				var yaw := randf() * TAU
+				node.global_basis = (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, PI * 0.5)).scaled(Vector3.ONE * size)
+		node.global_position = p
+		g["vel"] = vel
 
 
 ## Взрыв гранаты или бочки: низкий удар, слышен издалека.
@@ -204,6 +343,7 @@ func voice(pos: Vector3, pitch: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_gibs(delta)
 	if spawner == null or player == null:
 		return
 	ash.global_position = player.global_position + Vector3(0, 2.8, 0)

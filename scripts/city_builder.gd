@@ -39,6 +39,25 @@ var _sph_cols: Array = []
 var _cyl_xf: Array = []
 var _cyl_cols: Array = []
 var _lights: Array = []
+var _pool_xf: Array = []   # пятна света под фонарями
+var _pools: Array = []
+var _pool_mat: ShaderMaterial
+
+# дешёвая имитация фонарей: мягкое пятно на земле вместо настоящего источника света
+const POOL_SHADER := """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, fog_disabled, cull_disabled;
+uniform float strength = 0.0;
+varying float fade;
+void vertex() {
+	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	fade = 1.0 - smoothstep(45.0, 100.0, distance(w, CAMERA_POSITION_WORLD));
+}
+void fragment() {
+	float r = length(UV * 2.0 - 1.0);
+	float a = pow(max(1.0 - r, 0.0), 1.6);
+	ALBEDO = vec3(0.42, 0.30, 0.14) * a * strength * fade;
+}
+"""
 
 
 func build() -> void:
@@ -83,12 +102,15 @@ func _build_extras() -> void:
 func _process(delta: float) -> void:
 	if day_night == null or _win_mat == null:
 		return
-	var target := 1.0 if day_night.is_night() else 0.0
+	var target := 1.0 if day_night.darkness() > 0.55 else 0.0
 	glow = lerpf(glow, target, 1.5 * delta)
 	_win_mat.emission_energy_multiplier = glow * 1.5
 	_lamp_mat.emission_energy_multiplier = glow * 2.5
 	for l in _lights:
-		l.light_energy = glow * 2.5
+		l.light_energy = glow * 2.2
+	_pool_mat.set_shader_parameter("strength", glow)
+	for pool in _pools:
+		pool.visible = glow > 0.02
 
 
 # ---------- низкоуровневые помощники ----------
@@ -218,6 +240,23 @@ func _flush() -> void:
 	cyl.radial_segments = 12
 	cyl.rings = 1
 	_multi_chunked(cyl, _cyl_xf, _cyl_cols, _solid_mat)
+	_flush_pools()
+
+
+func _flush_pools() -> void:
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(8.0, 8.0)
+	var shader := Shader.new()
+	shader.code = POOL_SHADER
+	_pool_mat = ShaderMaterial.new()
+	_pool_mat.shader = shader
+	var white: Array = []
+	white.resize(_pool_xf.size())
+	white.fill(Color.WHITE)
+	var first := get_child_count()
+	_multi_chunked(quad, _pool_xf, white, _pool_mat, true)
+	for i in range(first, get_child_count()):
+		_pools.append(get_child(i))
 
 
 func _make_lights() -> void:
@@ -278,6 +317,8 @@ func _street_pole(base: Vector3, inward: Vector3, arm: Vector3) -> void:
 	_cube("solid", base + Vector3(0, 3.0, 0), Vector3(0.16, 6.0, 0.16), metal)
 	_cube("solid", base + Vector3(0, 5.9, 0) + inward * 0.6, arm, metal)
 	_cube("lamp", base + Vector3(0, 5.8, 0) + inward * 1.2, Vector3(0.5, 0.15, 0.5), Color(1.0, 0.95, 0.75))
+	var spot := base + inward * 1.4
+	_pool_xf.append(Transform3D(Basis.IDENTITY, Vector3(spot.x, 0.215, spot.z)))
 
 
 func _build_bins() -> void:

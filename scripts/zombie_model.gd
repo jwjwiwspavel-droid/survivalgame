@@ -3,6 +3,7 @@ extends RefCounted
 ## Меши кэшируются, поэтому все зомби одного вида используют одни и те же данные.
 
 const MeshKit := preload("res://scripts/meshkit.gd")
+const ZombieLook := preload("res://scripts/zombie_look.gd")
 
 static var cache := {}
 
@@ -98,7 +99,7 @@ static func _hips(d: Dictionary, look: Dictionary) -> ArrayMesh:
 			k.box(Vector3(ww * 1.05 * sx, -0.02, 0.02), Vector3(0.05, 0.11, 0.1), Color(0.14, 0.16, 0.11), 0.015)
 	k.paint(Vector3(randf_range(-0.1, 0.1), 0.0, -cd), 0.12, BLOOD, 0.85)
 	k.mottle(0.24)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _thigh(d: Dictionary, look: Dictionary, side: float) -> ArrayMesh:
@@ -121,7 +122,7 @@ static func _thigh(d: Dictionary, look: Dictionary, side: float) -> ArrayMesh:
 		k.paint(Vector3(0.02, -t * 0.66, -r), r * 0.8, FLESH, 0.9)
 	k.paint(Vector3(randf_range(-r, r), -t * randf_range(0.2, 0.8), -r), r * 1.5, BLOOD, 0.8)
 	k.mottle(0.26)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _shin(d: Dictionary, look: Dictionary, side: float) -> ArrayMesh:
@@ -171,7 +172,7 @@ static func _shin(d: Dictionary, look: Dictionary, side: float) -> ArrayMesh:
 		k.box(Vector3(0, -0.02, -r * 0.95), Vector3(r * 1.5, 0.13, 0.05), Color(0.12, 0.14, 0.1), 0.02)
 	k.paint(Vector3(0, -s, -0.1), 0.2, Color(0.2, 0.15, 0.1), 0.7)
 	k.mottle(0.26)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 # ---------- туловище ----------
@@ -219,7 +220,7 @@ static func _belly(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
 	for i in 2:
 		k.paint(Vector3(randf_range(-ww, ww), randf_range(0.0, h), -cd * (1.0 if i == 0 else -1.0)), randf_range(0.07, 0.13), BLOOD, 0.85)
 	k.mottle(0.2)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _chest(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
@@ -327,7 +328,7 @@ static func _chest(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
 	for i in 3:
 		k.paint(Vector3(randf_range(-cw, cw), randf_range(0.0, h), -cd * (1.2 if i < 2 else -1.2)), randf_range(0.07, 0.15), BLOOD, 0.85)
 	k.mottle(0.2)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 # ---------- голова ----------
@@ -428,7 +429,7 @@ static func _head(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
 			var p := Vector3(randf_range(-0.7, 0.7) * r, randf_range(0.6, 1.8) * r, -r * 0.88)
 			k.ball(p, Vector3(r * 0.11, r * 0.11, r * 0.1), Color(0.74, 0.72, 0.3), 6, 4)
 	k.mottle(0.2)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _eyes(d: Dictionary, look: Dictionary, mutant: bool) -> ArrayMesh:
@@ -460,7 +461,7 @@ static func _jaw(d: Dictionary, look: Dictionary) -> ArrayMesh:
 		k.box(Vector3(tx, -r * 0.05, tz), Vector3(r * 0.08, r * (0.11 + 0.05 * float(i % 3 == 0)), r * 0.05), tooth, r * 0.01)
 	k.paint(Vector3(randf_range(-0.3, 0.3) * r, -r * 0.2, -r * 0.75), r * 0.55, BLOOD, 0.95)
 	k.mottle(0.2)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 # ---------- руки ----------
@@ -488,7 +489,7 @@ static func _upper_arm(d: Dictionary, look: Dictionary, side: float, thick: floa
 		k.box(Vector3(r * 1.22 * side, -u * 0.3, 0), Vector3(0.016, 0.075, 0.075), Color(0.55, 0.12, 0.1), 0.006)
 	k.paint(Vector3(0, -u * randf_range(0.3, 0.9), -r), r * 1.8, BLOOD, 0.75)
 	k.mottle(0.24)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _forearm(d: Dictionary, look: Dictionary, side: float, thick: float, claw: float) -> ArrayMesh:
@@ -529,7 +530,7 @@ static func _forearm(d: Dictionary, look: Dictionary, side: float, thick: float,
 	k.tube(t1, t1 + Vector3(0, -hw * 0.55, -hw * 0.3), hw * 0.19, hw * 0.12, hand, 6)
 	k.paint(Vector3(0, -f - hw * 2.0, -0.02), hw * 2.3, BLOOD, 0.85)
 	k.mottle(0.24)
-	return k.build()
+	return k.build(ZombieLook.material())
 
 
 static func _build(kind: String, variant: int) -> Dictionary:

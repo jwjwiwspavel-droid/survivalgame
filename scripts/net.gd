@@ -133,9 +133,9 @@ func _process(delta: float) -> void:
 # ---------- отправка (с той стороны, которая посылает) ----------
 
 ## Клиент: удар по зомби отправляется хосту, он считает урон и смерть.
-func send_hit(slot: int, amount: float, at: Vector3, head_mult: float) -> void:
+func send_hit(slot: int, amount: float, at: Vector3, head_mult: float, source: Vector3) -> void:
 	if connected:
-		rpc_id(1, "_c_hit", slot, amount, at, head_mult)
+		rpc_id(1, "_c_hit", slot, amount, at, head_mult, source)
 
 
 func send_boom(pos: Vector3, radius: float, dmg: float) -> void:
@@ -208,9 +208,9 @@ func _c_state(d: Dictionary) -> void:
 
 
 @rpc("any_peer", "reliable")
-func _c_hit(slot: int, amount: float, at: Vector3, head_mult: float) -> void:
+func _c_hit(slot: int, amount: float, at: Vector3, head_mult: float, source: Vector3) -> void:
 	if main != null:
-		main.net_on_hit(slot, amount, at, head_mult, multiplayer.get_remote_sender_id())
+		main.net_on_hit(slot, amount, at, head_mult, multiplayer.get_remote_sender_id(), source)
 
 
 @rpc("any_peer", "reliable")

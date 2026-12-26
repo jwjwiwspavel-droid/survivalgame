@@ -49,7 +49,7 @@ func _process(delta: float) -> void:
 
 func _bar(pos: Vector2, label: String, value: float, col: Color, f: Font) -> void:
 	draw_string(f, pos + Vector2(0, 13), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
-	var bx := pos + Vector2(110, 0)
+	var bx := pos + Vector2(128, 0)
 	draw_rect(Rect2(bx, Vector2(200, 14)), Color(0, 0, 0, 0.5))
 	draw_rect(Rect2(bx, Vector2(200.0 * clampf(value, 0.0, 100.0) / 100.0, 14)), col)
 

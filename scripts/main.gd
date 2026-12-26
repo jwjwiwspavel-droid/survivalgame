@@ -154,9 +154,12 @@ func _ready() -> void:
 	player.weapon = weapon
 
 	flashlight = SpotLight3D.new()
-	flashlight.light_energy = 3.0
-	flashlight.spot_range = 25.0
-	flashlight.spot_angle = 30.0
+	flashlight.light_color = Color(1.0, 0.95, 0.84)
+	flashlight.light_energy = 5.5
+	flashlight.spot_range = 28.0
+	flashlight.spot_angle = 33.0
+	flashlight.spot_attenuation = 0.6
+	flashlight.spot_angle_attenuation = 0.7
 	flashlight.visible = false
 	player.camera.add_child(flashlight)
 
@@ -892,6 +895,9 @@ func _build_shop() -> void:
 	hint_label.anchor_top = 0.62
 	hint_label.anchor_bottom = 0.62
 	hint_label.offset_left = -300.0
+	hint_label.offset_right = 300.0
+	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint_label.add_theme_font_size_override("font_size", 22)
 	hint_label.add_theme_color_override("font_color", Color(1, 0.95, 0.7))
 	hint_label.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -899,9 +905,11 @@ func _build_shop() -> void:
 	add_child(hint_label)
 
 	grenade_label = Label.new()
-	grenade_label.position = Vector2(24, 96)
-	grenade_label.add_theme_font_size_override("font_size", 22)
+	grenade_label.position = Vector2(20, 208)
+	grenade_label.add_theme_font_size_override("font_size", 18)
 	grenade_label.add_theme_color_override("font_color", Color(1, 0.9, 0.6))
+	grenade_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	grenade_label.add_theme_constant_override("outline_size", 5)
 	add_child(grenade_label)
 	_refresh_hud_counts()
 
@@ -1138,8 +1146,8 @@ func net_on_client_state(d: Dictionary) -> void:
 		remote.apply_net(d)
 
 
-func net_on_hit(slot: int, amount: float, at: Vector3, head_mult: float, sender: int) -> void:
-	spawner.hit_from_net(slot, amount, at, head_mult, sender)
+func net_on_hit(slot: int, amount: float, at: Vector3, head_mult: float, sender: int, source: Vector3) -> void:
+	spawner.hit_from_net(slot, amount, at, head_mult, sender, source)
 
 
 func net_on_boom(pos: Vector3, radius: float, dmg: float, sender: int) -> void:

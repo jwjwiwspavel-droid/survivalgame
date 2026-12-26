@@ -833,7 +833,7 @@ func _raycast() -> void:
 					imp2.impact(hit["position"], hit["normal"], true)
 			if col.has_method("take_hit"):
 				any_hit = true
-				if col.take_hit(damage, hit["position"], head_mult):
+				if col.take_hit(damage, hit["position"], head_mult, 1, from):
 					any_kill = true
 				if col.last_headshot:
 					head_t = 0.7

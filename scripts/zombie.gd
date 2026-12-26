@@ -12,6 +12,8 @@ const MeshKit := preload("res://scripts/meshkit.gd")
 const GraveScript := preload("res://scripts/grave.gd")
 const SettingsScript := preload("res://scripts/settings.gd")
 const Netlink := preload("res://scripts/netlink.gd")
+const Body := preload("res://scripts/zombie_body.gd")
+const DOWN_TIME := 2.25         # сколько длится «сбили с ног»: падение, лежит, встаёт
 # ночные зомби крупнее, живучее, сильнее бьют и бегают чуть быстрее
 const NIGHT_SIZE := 1.14
 const NIGHT_HP := 1.3
@@ -101,6 +103,23 @@ var slot := -1                 # номер в пуле: по нему хост 
 var net_target := Vector3.ZERO # куда хост прислал зомби
 var net_yaw := 0.0
 var last_shooter := 1          # кто убил: 1 — игрок на хосте, иначе id игрока-клиента
+# увечья и падения
+var severed := 0               # по 2 бита на конечность: 0 цела, 1 без нижней части, 2 вся
+var limb_damage := [0.0, 0.0, 0.0, 0.0]
+var crawling := false          # без ноги ползёт на руках
+var down_t := -1.0             # >= 0 — сбит с ног и встаёт
+var down_sign := 1.0           # 1 — на спину, -1 — лицом вниз
+var burst := 0.0               # урон за последнее мгновение (дробь прилетает разом)
+var burst_t := 0.0
+var base_damage := 10.0
+var die_side := 1.0
+var die_vel := Vector3.ZERO    # импульс падающего тела
+var die_air := 0.0             # высота подброшенного взрывом тела
+var die_tilt := Vector3.ZERO
+var ground_h := 0.0
+var hit_flash := 0.0
+var _flash_shown := 0.0
+var _stumps: Array = []
 
 
 ## Заранее строит все модели, чтобы во время боя не было задержек.
@@ -240,7 +259,19 @@ func _reset_pose() -> void:
 	for part in PARTS:
 		var n: Node3D = pivots[part]
 		n.rotation = Vector3.ZERO
-	pivots["head"].visible = true
+		n.visible = true
+	for st in _stumps:
+		st.queue_free()
+	_stumps.clear()
+	severed = 0
+	limb_damage = [0.0, 0.0, 0.0, 0.0]
+	crawling = false
+	down_t = -1.0
+	burst = 0.0
+	hit_flash = 0.0
+	_set_flash(0.0)
+	cap_node.rotation = Vector3.ZERO
+	cap_node.position = Vector3(0, cap_shape.height * 0.5, 0)
 	visual.rotation = Vector3.ZERO
 	visual.position = Vector3.ZERO
 
@@ -281,7 +312,9 @@ func activate(pos: Vector3, kind_name: String, from_ground: bool = true, night: 
 		move_speed *= NIGHT_SPEED
 		run_speed *= NIGHT_SPEED
 		scale *= NIGHT_SIZE
+	base_damage = damage
 	_reset_pose()
+	ground_h = Body.ground_height(pos)
 	global_position = pos
 	home = pos
 	hp = max_hp
@@ -398,41 +431,58 @@ func _emerge_process(delta: float) -> void:
 
 # ---------- урон и смерть ----------
 
-## Попадание пули. Возвращает true, если зомби погиб (тогда он падает на землю).
+## Попадание пули или взрыв. Возвращает true, если зомби погиб (тогда он падает на землю).
 ## shooter — id игрока, который стрелял (1 — игрок на этом компьютере).
-func take_hit(amount: float, at: Vector3 = Vector3.ZERO, head_mult: float = 2.5, shooter: int = 1) -> bool:
+## source — откуда прилетело: камера стрелка или центр взрыва.
+func take_hit(amount: float, at: Vector3 = Vector3.ZERO, head_mult: float = 2.5, shooter: int = 1, source: Vector3 = Vector3.ZERO) -> bool:
 	if not active:
 		return false
-	# попадание на уровне головы наносит больше урона
+	var blast := at == Vector3.ZERO and source != Vector3.ZERO
+	var dir := Vector3.ZERO
+	if source != Vector3.ZERO:
+		dir = ((global_position + Vector3(0, 0.9, 0) if blast else at) - source).normalized()
+	var part := -1
+	if at != Vector3.ZERO and dir != Vector3.ZERO:
+		part = Body.hit_part(pivots, dims, severed, at, dir, scale.x)
+	# попадание на уровне головы наносит больше урона; у лежащего голова — где она есть
 	var head: Node3D = pivots["head"]
-	last_headshot = at != Vector3.ZERO and at.y > head.global_position.y - 0.04
+	if crawling or down_t >= 0.0:
+		last_headshot = part == -2
+	else:
+		last_headshot = at != Vector3.ZERO and at.y > head.global_position.y - 0.04
+	flinch = 1.0
+	flinch_dir = 1.0 if randf() < 0.5 else -1.0
+	hit_flash = 1.0
+	if at != Vector3.ZERO:
+		get_tree().call_group("fx", "blood", at, last_headshot, dir)
 	if puppet:
 		# клиент: урон считает хост; здесь — кровь, отдача и подсказка, убит ли зомби
-		flinch = 1.0
-		flinch_dir = 1.0 if randf() < 0.5 else -1.0
-		if at != Vector3.ZERO:
-			get_tree().call_group("fx", "blood", at, last_headshot)
-		Netlink.node.send_hit(slot, amount, at, head_mult)
+		Netlink.node.send_hit(slot, amount, at, head_mult, source)
 		var raw := amount * (head_mult if last_headshot else 1.0)
 		return raw * armor >= hp
 	last_shooter = shooter
+	var plain := amount * armor
 	if last_headshot:
 		amount *= head_mult
 	hp -= amount * armor
-	flinch = 1.0
-	flinch_dir = 1.0 if randf() < 0.5 else -1.0
-	if at != Vector3.ZERO:
-		get_tree().call_group("fx", "blood", at, last_headshot)
-		var away: Vector3 = global_position - at
-		if player != null:
-			away = global_position - player.global_position
-		away.y = 0.0
-		knock = away.normalized() * clampf(amount * 0.03, 0.4, 2.2) * armor
+	if at != Vector3.ZERO and not last_headshot and part >= 0:
+		_damage_limb(part, plain, dir)
+	if dir != Vector3.ZERO:
+		var away := Vector3(dir.x, 0.0, dir.z).normalized()
+		knock = away * clampf(amount * 0.03, 0.4, 2.2) * armor
+	if burst_t <= 0.0:
+		burst = 0.0
+	burst_t = 0.1
+	burst += amount * armor
 	if hp <= 0.0:
 		get_tree().call_group("fx", "voice", global_position, 1.3)
 		died.emit(self)
-		_start_dying()
+		_start_dying(-1, dir, blast)
 		return true
+	var heavy := kind == "mutant" or kind == "bloater"
+	var knocked := blast and plain > 12.0 or burst >= maxf(35.0, max_hp * 0.55)
+	if knocked and not heavy and not crawling and down_t < 0.0 and state != State.EMERGE:
+		_knock_down(dir)
 	# ранили: бежим туда, откуда стреляли
 	if state != State.ATTACK and state != State.EMERGE and player != null:
 		state = State.PATROL
@@ -441,12 +491,195 @@ func take_hit(amount: float, at: Vector3 = Vector3.ZERO, head_mult: float = 2.5,
 	return false
 
 
-func _start_dying() -> void:
+# ---------- увечья ----------
+
+## part — номер конечности * 2 + (1, если попали в нижнюю половину).
+func _damage_limb(part: int, amount: float, dir: Vector3) -> void:
+	var i := part >> 1
+	var lower := part & 1
+	var leg := i >= 2
+	# толстые и тяжёлые ноги не отрываются
+	if leg and (kind == "bloater" or kind == "mutant"):
+		return
+	limb_damage[i] += amount
+	var need := max_hp * (0.4 if leg else 0.35) * (1.5 if kind == "mutant" else 1.0)
+	if limb_damage[i] < need:
+		return
+	limb_damage[i] = 0.0
+	sever(i, 1 if lower == 1 else 2, dir)
+
+
+## Отрывает конечность: прячет её, ставит культю и запускает отлетевший кусок.
+func sever(i: int, level: int, dir: Vector3 = Vector3.ZERO) -> void:
+	var old := (severed >> (i * 2)) & 3
+	if level <= old:
+		return
+	var upper_name: String = Body.LIMBS[i][0]
+	var lower_name: String = Body.LIMBS[i][1]
+	var joint: Node3D = pivots[lower_name if level == 1 else upper_name]
+	var pieces := []
+	if joint.visible:
+		if level == 1:
+			pieces.append([meshes[lower_name].mesh, Transform3D.IDENTITY])
+		else:
+			pieces.append([meshes[upper_name].mesh, Transform3D.IDENTITY])
+			if old == 0:
+				pieces.append([meshes[lower_name].mesh, pivots[lower_name].transform])
+	var xf := joint.global_transform
+	joint.visible = false
+	severed = (severed & ~(3 << (i * 2))) | (level << (i * 2))
+	var arm := i < 2
+	var r: float = float(dims["arm_r"]) * 1.15 if arm else float(dims["leg_r"]) * 1.05
+	if kind == "mutant" and i == 0:
+		r *= 1.7
+	var stump := MeshInstance3D.new()
+	stump.mesh = Body.stump_mesh()
+	stump.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	joint.get_parent().add_child(stump)
+	stump.position = joint.position
+	stump.scale = Vector3.ONE * r
+	_stumps.append(stump)
+	if not pieces.is_empty():
+		var fling := Vector3(dir.x, 0.0, dir.z) * randf_range(1.5, 3.5)
+		fling += Vector3(randf_range(-1.0, 1.0), randf_range(1.5, 3.5), randf_range(-1.0, 1.0))
+		var ln: float = float(dims["upper"]) if arm else float(dims["thigh"])
+		get_tree().call_group("fx", "gib", pieces, xf, fling, ln * (0.9 if level == 2 else 0.45))
+		get_tree().call_group("fx", "headburst", xf.origin)
+	_apply_wounds()
+
+
+func has_leg_wound() -> bool:
+	return (severed >> 4) != 0
+
+
+func arms_lost() -> int:
+	return (1 if (severed & 3) != 0 else 0) + (1 if ((severed >> 2) & 3) != 0 else 0)
+
+
+func _apply_wounds() -> void:
+	var lost := arms_lost()
+	var mult := 1.0 if lost == 0 else (0.75 if lost == 1 else 0.6)
+	if has_leg_wound() and not crawling:
+		_start_crawl()
+	damage = base_damage * mult * (0.7 if crawling else 1.0)
+
+
+func _start_crawl() -> void:
+	crawling = true
+	down_t = -1.0
+	# подстрелили ноги, пока вылезал: выбирается сразу ползком
+	if state == State.EMERGE:
+		state = State.PATROL
+		alerted = true
+		if player != null:
+			patrol_target = player.global_position
+	var t: Dictionary = TYPES[kind]
+	move_speed *= 0.5
+	run_speed = minf(run_speed * 0.4, 1.7)
+	stride = 0.9
+	attack_range = minf(float(t["reach"]), 1.35)
+	# тело лежит: капсула попаданий тоже горизонтальна
+	cap_shape.radius = 0.3
+	cap_shape.height = 1.4
+	cap_node.rotation = Vector3(PI * 0.5, 0, 0)
+	cap_node.position = Vector3(0, 0.3, -0.05)
+	blob.visible = true
+
+
+## Сбивает с ног: от дроби или взрыва зомби падает, лежит и поднимается.
+func _knock_down(dir: Vector3) -> void:
+	down_t = 0.0
+	attack_t = -1.0
+	var fwd := -global_transform.basis.z
+	down_sign = -1.0 if dir.dot(fwd) > 0.3 else 1.0
+	cap_node.rotation = Vector3(PI * 0.5, 0, 0)
+	cap_node.position = Vector3(0, cap_shape.radius, 0.55 * down_sign)
+
+
+func _stand_up() -> void:
+	down_t = -1.0
+	cap_node.rotation = Vector3.ZERO
+	cap_node.position = Vector3(0, cap_shape.height * 0.5, 0)
+	visual.rotation = Vector3.ZERO
+
+
+func _down_anim(delta: float) -> void:
+	down_t += delta
+	if down_t >= DOWN_TIME:
+		_stand_up()
+		return
+	var fall := clampf(down_t / 0.35, 0.0, 1.0)
+	fall *= fall
+	var up := smoothstep(1.15, DOWN_TIME, down_t)
+	var k := fall * (1.0 - up)
+	var w := minf(1.0, 10.0 * delta)
+	# встаёт через присед
+	var crouch := sin(up * PI)
+	var hip: float = dims["hip"]
+	visual.rotation = Vector3(down_sign * k * PI * 0.5, 0, 0)
+	visual.position = Vector3(0, ground_h + (float(dims["cd"]) + 0.03) * k - crouch * hip * 0.28, 0)
+	_bend("legL", Vector3(0.25 * k + crouch * 1.3, 0, -0.12), w)
+	_bend("legR", Vector3(0.05 * k + crouch * 0.6, 0, 0.14), w)
+	_bend("kneeL", Vector3(-0.4 * k - crouch * 2.0, 0, 0), w)
+	_bend("kneeR", Vector3(-0.15 * k - crouch * 1.4, 0, 0), w)
+	var flail := 1.0 - smoothstep(0.3, 0.9, down_t)
+	_bend("armL", Vector3(1.9 * flail + 0.9 * crouch + 0.2, 0, -0.8 * k), w)
+	_bend("armR", Vector3(1.6 * flail + 0.7 * crouch + 0.2, 0, 0.8 * k), w)
+	_bend("elbowL", Vector3(0.4 + crouch * 0.6, 0, 0), w)
+	_bend("elbowR", Vector3(0.5 + crouch * 0.4, 0, 0), w)
+	_bend("spine", Vector3(-crouch * 0.55, 0, 0), w)
+	_bend("chest", Vector3(-crouch * 0.3, 0, 0), w)
+	_bend("head", Vector3(crouch * 0.5 - 0.15 * k * down_sign, sin(down_t * 5.0) * 0.3 * up, head_tilt), w)
+	_bend("jaw", Vector3(-0.35, 0, 0), w)
+
+
+func _set_flash(v: float) -> void:
+	if is_equal_approx(v, _flash_shown):
+		return
+	_flash_shown = v
+	for part in PARTS:
+		meshes[part].set_instance_shader_parameter("flash", v)
+
+
+func _start_dying(type: int = -1, dir: Vector3 = Vector3.ZERO, blast: bool = false) -> void:
+	var was_down := down_t >= 0.0
 	active = false
 	dying = true
 	die_t = 0.0
 	die_from_y = visual.position.y
-	death_type = randi() % 4
+	die_air = 0.0
+	die_tilt = visual.rotation
+	die_side = 1.0 if randf() < 0.5 else -1.0
+	die_vel = Vector3.ZERO
+	# тело падает туда, куда толкнула пуля
+	if type < 0:
+		if crawling or was_down:
+			type = 4
+		elif blast:
+			type = 5
+		elif dir == Vector3.ZERO:
+			type = randi() % 4
+		else:
+			var front := dir.dot(-global_transform.basis.z)
+			if front < -0.5:
+				type = 0 if randf() < 0.6 else 3
+			elif front > 0.5:
+				type = 1
+			else:
+				type = 2
+				die_side = signf(dir.dot(global_transform.basis.x))
+	death_type = type
+	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
+	if type == 5:
+		die_vel = flat * randf_range(3.5, 5.5) + Vector3(0, randf_range(3.5, 5.0), 0)
+		down_sign = -1.0 if flat.dot(-global_transform.basis.z) > 0.0 else 1.0
+		if not puppet:
+			var order := [0, 1, 2, 3]
+			order.shuffle()
+			for n in randi_range(1, 3):
+				sever(order[n], randi_range(1, 2), flat)
+	elif type != 4:
+		die_vel = flat * 1.6
 	collision_layer = 0  # мёртвое тело не блокирует и не ловит пули
 	velocity = Vector3.ZERO
 	if last_headshot and kind != "mutant" and randf() < 0.6:
@@ -474,6 +707,18 @@ func _die_anim(delta: float) -> void:
 	var thick: float = float(dims["cd"]) + 0.03
 	var tilt := Vector3.ZERO
 	var drop := 0.0
+	# инерция: тело проезжает по земле или летит от взрыва
+	if die_vel != Vector3.ZERO:
+		move_and_collide(Vector3(die_vel.x, 0.0, die_vel.z) * delta)
+		if death_type == 5:
+			die_vel.y -= 14.0 * delta
+			die_air += die_vel.y * delta
+			if die_air <= 0.0 and die_vel.y < 0.0:
+				die_air = 0.0
+				die_vel = Vector3(die_vel.x * 0.3, 0.0, die_vel.z * 0.3)
+				get_tree().call_group("fx", "splat", global_position, 0.7)
+		die_vel.x = lerpf(die_vel.x, 0.0, minf(1.0, (0.6 if die_air > 0.0 else 6.0) * delta))
+		die_vel.z = lerpf(die_vel.z, 0.0, minf(1.0, (0.6 if die_air > 0.0 else 6.0) * delta))
 	match death_type:
 		0:  # навзничь
 			tilt.x = fall * PI * 0.5
@@ -497,7 +742,7 @@ func _die_anim(delta: float) -> void:
 			_bend("elbowL", Vector3(0.7, 0, 0), w)
 			_bend("head", Vector3(0.35, -0.9, 0), w)
 		2:  # на бок
-			var side := flinch_dir
+			var side := die_side
 			tilt.z = -side * fall * PI * 0.5
 			thick = float(dims["sh_x"]) * 0.8
 			_bend("legL", Vector3(0.75, 0, 0), w)
@@ -508,6 +753,31 @@ func _die_anim(delta: float) -> void:
 			_bend("armR", Vector3(0.7, 0, 0.3), w)
 			_bend("spine", Vector3(-0.3, 0, 0), w)
 			_bend("head", Vector3(-0.1, 0, side * 0.4), w)
+		4:  # уже лежит или ползёт: обмякает
+			tilt = die_tilt
+			if not crawling:
+				tilt.x = down_sign * PI * 0.5
+			fall = 1.0
+			thick = 0.0 if crawling else thick
+			var hips: Node3D = pivots["hips"]
+			if crawling:
+				hips.position.y = lerpf(hips.position.y, 0.17, w)
+				_bend("hips", Vector3(-PI * 0.5, 0, die_side * 0.15), w)
+				_bend("spine", Vector3.ZERO, w)
+				_bend("chest", Vector3.ZERO, w)
+			_bend("armL", Vector3(2.4, 0, -0.8), w * 0.6)
+			_bend("armR", Vector3(1.4, 0, 0.9), w * 0.6)
+			_bend("head", Vector3(0.1, die_side * 0.8, 0), w * 0.6)
+		5:  # взрывом: кувырок в воздухе
+			fall = 1.0 if die_air <= 0.0 and die_t > 0.2 else clampf(die_t / 0.55, 0.0, 1.0)
+			tilt.x = down_sign * fall * PI * 0.5
+			var loose := 1.0 - fall
+			_bend("armL", Vector3(2.2 + loose, 0, -1.2), w * 0.5)
+			_bend("armR", Vector3(1.6 + loose, 0, 1.3), w * 0.5)
+			_bend("legL", Vector3(0.5 * loose + 0.1, 0, -0.35), w * 0.6)
+			_bend("legR", Vector3(-0.4 * loose, 0, 0.3), w * 0.6)
+			_bend("kneeL", Vector3(-1.0 * loose - 0.15, 0, 0), w * 0.6)
+			_bend("kneeR", Vector3(-0.3, 0, 0), w * 0.6)
 		_:  # оседает и заваливается назад
 			drop = -buckle * (1.0 - fall) * hip * 0.45
 			tilt.x = fall * PI * 0.5
@@ -523,10 +793,14 @@ func _die_anim(delta: float) -> void:
 	_bend("jaw", Vector3(-0.45, 0, 0), w)
 	visual.rotation = tilt
 	var lift := thick * fall
-	var rise := lerpf(die_from_y, 0.0, clampf(die_t / 0.5, 0.0, 1.0))
+	var rise := lerpf(die_from_y - ground_h, 0.0, clampf(die_t / 0.5, 0.0, 1.0))
 	if die_t > 5.0:
 		lift -= (die_t - 5.0) * 0.32
-	visual.position = Vector3(0, rise + drop + lift, 0)
+	var base := ground_h
+	if death_type == 4:
+		rise = lerpf(die_from_y, ground_h, clampf(die_t / 0.3, 0.0, 1.0))
+		base = 0.0
+	visual.position = Vector3(0, base + rise + drop + lift + die_air, 0)
 	blob.visible = die_t < 0.3
 	# лужа крови под телом
 	if die_t > 0.7:
@@ -535,8 +809,12 @@ func _die_anim(delta: float) -> void:
 		if die_t > 5.6:
 			size *= maxf(0.05, 1.0 - (die_t - 5.6) / 1.0)
 		var back := 1.0 if death_type == 0 or death_type == 3 else (-1.0 if death_type == 1 else 0.0)
+		if death_type == 5:
+			back = down_sign
+		elif death_type == 4:
+			back = -0.3 if crawling else down_sign
 		pool_decal.visible = true
-		pool_decal.position = Vector3(0, 0.035, back * hip * 1.05)
+		pool_decal.position = Vector3(0, (ground_h + 0.008) / scale.y, back * hip * 1.05)
 		pool_decal.scale = Vector3(size, 1.0, size)
 	if die_t > 6.6:
 		deactivate()
@@ -558,6 +836,11 @@ func hear_sound(pos: Vector3, radius: float = HEAR_RANGE, loud: bool = false) ->
 # ---------- поведение ----------
 
 func _physics_process(delta: float) -> void:
+	if hit_flash > 0.0 or _flash_shown > 0.0:
+		hit_flash = maxf(0.0, hit_flash - delta * 7.0)
+		_set_flash(snappedf(hit_flash, 0.1))
+	burst_t -= delta
+	ground_h = lerpf(ground_h, Body.ground_height(global_position), minf(1.0, 10.0 * delta))
 	if dying:
 		_die_anim(delta)
 		return
@@ -579,6 +862,15 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 0.0
 	else:
 		velocity.y -= GRAVITY * delta
+
+	if down_t >= 0.0:
+		knock = knock.lerp(Vector3.ZERO, minf(1.0, 5.0 * delta))
+		velocity.x = knock.x
+		velocity.z = knock.z
+		move_and_slide()
+		flinch = maxf(0.0, flinch - delta * 4.0)
+		_down_anim(delta)
+		return
 
 	attack_cd = maxf(0.0, attack_cd - delta)
 	var to_p: Vector3 = player.global_position - global_position
@@ -662,10 +954,10 @@ func _physics_process(delta: float) -> void:
 
 ## Снимок зомби для клиента. Индексы: 0 слот, 1 жив, 2 падает, 3 вид, 4 позиция, 5 поворот,
 ## 6 состояние, 7 здоровье, 8 замах, 9 вздрагивание, 10 внешность, 11 хромота, 12 руки,
-## 13 наклон головы, 14 размер, 15 как падает.
+## 13 наклон головы, 14 размер, 15 как падает, 16 оторванные конечности, 17 сбит с ног, 18 куда упал.
 func net_pack() -> Array:
 	return [slot, active or dying, dying, kind, global_position, rotation.y, int(state), hp,
-			attack_t, flinch, variant, limp, reach, head_tilt, scale.x, death_type]
+			attack_t, flinch, variant, limp, reach, head_tilt, scale.x, death_type, severed, down_t, down_sign]
 
 
 ## Клиент: применяет снимок хоста. Новый зомби в этом слоте получает внешность как у хоста.
@@ -681,12 +973,18 @@ func net_apply(e: Array) -> void:
 		if not dying:
 			if not active:
 				_spawn_puppet(e)   # сначала поднимаем модель: без неё нечего ронять
-			_start_dying()
-			death_type = e[15]
+			_apply_severed(e[16])
+			down_sign = e[18]
+			_start_dying(e[15])
 		return
 	if not active or dying:
 		_spawn_puppet(e)
 		return
+	_apply_severed(e[16])
+	if float(e[17]) >= 0.0 and down_t < 0.0:
+		_knock_down(Vector3.ZERO)
+		down_sign = e[18]
+		down_t = e[17]
 	net_target = e[4]
 	net_yaw = e[5]
 	hp = e[7]
@@ -727,8 +1025,18 @@ func _spawn_puppet(e: Array) -> void:
 	collision_layer = 2
 	set_physics_process(true)
 	state = e[6]
+	base_damage = damage
+	ground_h = Body.ground_height(global_position)
+	_apply_severed(e[16])
 	if state == State.EMERGE:
 		_begin_emerge()
+
+
+func _apply_severed(mask: int) -> void:
+	for i in 4:
+		var level := (mask >> (i * 2)) & 3
+		if level > 0:
+			sever(i, level)
 
 
 ## Клиент: зомби движется к позиции из снимка; анимация — по фактической скорости.
@@ -742,6 +1050,9 @@ func _puppet_process(delta: float) -> void:
 	var v := (global_position - before) / maxf(delta, 0.0001)
 	rotation.y = lerp_angle(rotation.y, net_yaw, minf(1.0, 10.0 * delta))
 	flinch = maxf(0.0, flinch - delta * 4.0)
+	if down_t >= 0.0:
+		_down_anim(delta)
+		return
 	_animate(delta, Vector2(v.x, v.z).length())
 
 
@@ -772,7 +1083,7 @@ func _update_state(dist: float) -> void:
 
 
 func _can_see() -> bool:
-	var from := global_position + Vector3(0, 1.5, 0)
+	var from := global_position + Vector3(0, 0.55 if crawling else 1.5, 0)
 	var to: Vector3 = player.global_position + Vector3(0, 1.2, 0)
 	var q := PhysicsRayQueryParameters3D.create(from, to, 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -803,7 +1114,57 @@ func _pick_patrol() -> void:
 
 # ---------- анимации ----------
 
+## Ползёт на руках: тело у земли, ноги волочатся, руки подтягивают по очереди.
+func _animate_crawl(delta: float, speed: float) -> void:
+	var moving := speed > 0.1
+	anim_t += delta * (speed / stride * TAU if moving else 1.4)
+	var w := minf(1.0, 9.0 * delta)
+	var s := sin(anim_t) if moving else sin(anim_t) * 0.12
+	var c := cos(anim_t) if moving else 0.0
+	var arm_l := Vector3(1.65 + s * 0.75, 0, -0.5)
+	var arm_r := Vector3(1.65 - s * 0.75, 0, 0.5)
+	var elbow_l := 0.45 + maxf(0.0, -c) * 0.7
+	var elbow_r := 0.45 + maxf(0.0, c) * 0.7
+	var head := Vector3(1.05, sin(anim_t * 0.37) * 0.25, head_tilt)
+	var chest := Vector3(0.15, -s * 0.16, -s * 0.12)
+	var jaw := -0.3 - maxf(0.0, sin(anim_t * 0.6)) * 0.2
+	if attack_t >= 0.0:
+		var up := smoothstep(0.0, 0.4, attack_t) * (1.0 - smoothstep(0.42, 0.56, attack_t))
+		var down := smoothstep(0.42, 0.56, attack_t) * (1.0 - smoothstep(0.7, 1.0, attack_t))
+		arm_r = Vector3(1.6 + up * 1.4 - down * 0.5, 0, 0.3)
+		elbow_r = 0.3 + up * 0.8
+		chest.x += up * 0.35 - down * 0.1
+		head.x += up * 0.2 - down * 0.35
+		jaw = -0.2 - up * 0.6
+		w = minf(1.0, 20.0 * delta)
+	if flinch > 0.0:
+		var f := flinch * flinch
+		chest.x += f * 0.25
+		head.x += f * 0.3
+	var hips: Node3D = pivots["hips"]
+	hips.position.y = lerpf(hips.position.y, 0.19 + absf(s) * 0.03, w)
+	visual.rotation = Vector3.ZERO
+	visual.position = Vector3(0, ground_h, 0)
+	_bend("hips", Vector3(-1.35, s * 0.1, s * 0.08), w)
+	_bend("legL", Vector3(0.0, 0, -0.14 + s * 0.05), w)
+	_bend("legR", Vector3(-0.03, 0, 0.14 + s * 0.05), w)
+	_bend("kneeL", Vector3(-0.08, 0, 0), w)
+	_bend("kneeR", Vector3(-0.15, 0, 0), w)
+	_bend("spine", Vector3(0.1, 0, 0), w)
+	_bend("chest", chest, w)
+	_bend("head", head, w)
+	_bend("jaw", Vector3(jaw, 0, 0), w)
+	_bend("armL", arm_l, w)
+	_bend("armR", arm_r, w)
+	_bend("elbowL", Vector3(elbow_l, 0, 0), w)
+	_bend("elbowR", Vector3(elbow_r, 0, 0), w)
+
+
 func _animate(delta: float, speed: float) -> void:
+	if crawling:
+		_animate_crawl(delta, speed)
+		return
+	visual.position.y = ground_h
 	var moving := speed > 0.1
 	var running := speed > 2.4
 	if moving:
