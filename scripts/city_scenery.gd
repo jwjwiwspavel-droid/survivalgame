@@ -10,10 +10,25 @@ const LANDMARKS := {
 	Vector2i(-3, 1): Vector3(0, 0, -1),   # детская площадка
 }
 
+# больница и площадь эвакуации — место финала
+const HOSPITAL_CELL := Vector2i(-3, 2)
+const SQUARE_CELL := Vector2i(-3, 3)
+
+var fires: Array = []   # [позиция, размер]: огонь рисует ambience.gd
 var _smoke_mesh: SphereMesh
 
 
 func _build_special(cell: Vector2i) -> bool:
+	if cell == HOSPITAL_CELL or cell == SQUARE_CELL:
+		block_kinds[cell] = "hospital"
+		var at := Vector3(cell.x * BLOCK, 0.0, cell.y * BLOCK)
+		_cube("solid", at + Vector3(0, 0.03, 0), Vector3(24, 0.04, 24), Color(0.26, 0.27, 0.28))
+		if cell == HOSPITAL_CELL:
+			_hospital(at)
+			_hospital_entrance(at)
+		else:
+			_evac_square(at)
+		return true
 	if not LANDMARKS.has(cell):
 		return false
 	var face: Vector3 = LANDMARKS[cell]
@@ -40,6 +55,8 @@ func _build_extras() -> void:
 	_vehicles()
 	_litter()
 	_skyline()
+	_burning_wrecks()
+	_story_marks()
 
 
 # ---------- помощники ----------
@@ -315,6 +332,138 @@ func _playground(o: Vector3, face: Vector3) -> void:
 	_ob(o, face, 0.0, 1.9, 8.48, 3.6, 0.55, 0.08, blue)
 	for sx in [-1.0, 1.0]:
 		_ob(o, face, 1.6 * sx, 0.9, 8.48, 0.1, 1.8, 0.1, metal)
+
+
+# ---------- места сюжета ----------
+
+func _fire_barrel(p: Vector3, face: Vector3) -> void:
+	super._fire_barrel(p, face)
+	fires.append([p + Vector3(0, 1.15, 0), 0.8])
+
+
+func _hospital_entrance(c: Vector3) -> void:
+	var face := Vector3(0, 0, 1)
+	var front := c.z + 8.0
+	var white := Color(0.9, 0.9, 0.88)
+	var red := Color(0.8, 0.08, 0.06)
+	var metal := Color(0.5, 0.52, 0.55)
+	# козырёк на двух колоннах и вывеска
+	for sx in [-1.0, 1.0]:
+		_cube("solid", Vector3(c.x + 4.4 * sx, 1.6, front + 2.3), Vector3(0.3, 3.2, 0.3), white)
+		_body(Vector3(c.x + 4.4 * sx, 1.6, front + 2.3), Vector3(0.3, 3.2, 0.3))
+	_cube("solid", Vector3(c.x, 3.3, front + 1.25), Vector3(9.6, 0.22, 2.6), white)
+	_cube("solid", Vector3(c.x, 3.85, front + 2.5), Vector3(9.6, 0.85, 0.14), red)
+	_text("ГОРОДСКАЯ БОЛЬНИЦА № 1", Vector3(c.x, 3.85, front + 2.59), face, 0.46, white, false)
+	for sx in [-1.0, 1.0]:
+		_cube("lamp", Vector3(c.x + 2.6 * sx, 3.16, front + 1.4), Vector3(0.9, 0.08, 0.35), Color(1.0, 0.95, 0.82))
+	_pool_xf.append(Transform3D(Basis.IDENTITY, Vector3(c.x, 0.215, front + 3.0)))
+	_text("НЕ ОТКРЫВАТЬ\nВНУТРИ МЁРТВЫЕ", Vector3(c.x - 5.6, 1.9, front + 0.09), face, 0.46, red)
+	_text("ПРИЁМНЫЙ ПОКОЙ", Vector3(c.x, 2.55, front + 0.14), face, 0.26, Color(0.1, 0.25, 0.45))
+	# каталки и накрытые тела
+	for i in 2:
+		var p := Vector3(c.x - 7.0 - i * 2.2, 0.0, front + 3.0 + i * 0.8)
+		_cube("solid", p + Vector3(0, 0.75, 0), Vector3(0.8, 0.08, 2.0), metal, 0.3 * i)
+		_cube("solid", p + Vector3(0, 0.86, 0), Vector3(0.72, 0.14, 1.9), white, 0.3 * i)
+		_ball(p + Vector3(0.0, 0.98, 0.1), Vector3(0.28, 0.14, 0.75), white * 0.95)
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				_cube("tiny", p + Vector3(0.32 * sx, 0.38, 0.8 * sz), Vector3(0.05, 0.7, 0.05), metal)
+		_body(p + Vector3(0, 0.5, 0), Vector3(0.9, 1.0, 2.0))
+	for i in 7:
+		var p := Vector3(c.x + 6.4 + (i % 4) * 1.15, 0.2, front + 1.4 + (i / 4) * 2.3)
+		var bag := Color(0.06, 0.07, 0.09) if i % 3 != 0 else Color(0.55, 0.57, 0.6)
+		_ball(p, Vector3(0.34, 0.17, 0.95), bag)
+		_cube("tiny", p + Vector3(0, 0.17, 0), Vector3(0.025, 0.012, 1.6), Color(0.3, 0.3, 0.32))
+	_van(Vector3(c.x - 10.5, 0.0, front + 6.5), Vector3(1, 0, 0), Color(0.92, 0.92, 0.9), red, "СКОРАЯ")
+
+
+func _evac_square(c: Vector3) -> void:
+	var paint := Color(0.92, 0.92, 0.86)
+	var yellow := Color(0.95, 0.72, 0.08)
+	var pad := c + Vector3(0, 0, -2.0)
+	# посадочный круг с буквой H
+	_cyl(pad + Vector3(0, 0.056, 0), 11.0, 0.012, 1, yellow)
+	_cyl(pad + Vector3(0, 0.06, 0), 10.2, 0.012, 1, Color(0.17, 0.18, 0.19))
+	for sx in [-1.0, 1.0]:
+		_cube("solid", pad + Vector3(1.4 * sx, 0.075, 0), Vector3(0.6, 0.012, 4.4), paint)
+	_cube("solid", pad + Vector3(0, 0.076, 0), Vector3(2.4, 0.012, 0.6), paint)
+	# огни по кругу
+	for i in 12:
+		var a := TAU * i / 12.0
+		var p := pad + Vector3(cos(a) * 5.8, 0.0, sin(a) * 5.8)
+		_cube("solid", p + Vector3(0, 0.09, 0), Vector3(0.2, 0.14, 0.2), Color(0.12, 0.12, 0.13))
+		_cube("lamp", p + Vector3(0, 0.19, 0), Vector3(0.13, 0.07, 0.13), Color(0.3, 1.0, 0.45) if i % 2 == 0 else Color(1.0, 0.75, 0.2))
+	# прожекторы по углам
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var p := c + Vector3(10.0 * sx, 0.0, 9.0 * sz)
+			_cube("solid", p + Vector3(0, 2.6, 0), Vector3(0.18, 5.2, 0.18), Color(0.3, 0.32, 0.35))
+			_cube("solid", p + Vector3(0, 5.25, 0), Vector3(1.0, 0.45, 0.35), Color(0.16, 0.17, 0.19))
+			_cube("lamp", p + Vector3(-0.2 * sx, 5.2, -0.2 * sz), Vector3(0.7, 0.28, 0.12), Color(1.0, 0.97, 0.88))
+			_pool_xf.append(Transform3D(Basis.IDENTITY, Vector3(p.x - 2.0 * sx, 0.215, p.z - 2.0 * sz)))
+			_body(p + Vector3(0, 1.5, 0), Vector3(0.25, 3.0, 0.25))
+	# заграждения сбоку и сзади, ящики и палатки спасателей
+	for i in 7:
+		for sx in [-1.0, 1.0]:
+			var p := c + Vector3(11.2 * sx, 0.6, -7.5 + i * 2.5)
+			_cube("solid", p, Vector3(0.12, 0.2, 1.9), Color(0.85, 0.1, 0.08) if i % 2 == 0 else paint)
+			_cube("solid", p + Vector3(0, -0.3, 0), Vector3(0.1, 0.55, 0.1), Color(0.3, 0.3, 0.32))
+	_tent(c + Vector3(-7.5, 0, 8.5), Vector3(0, 0, -1))
+	_tent(c + Vector3(7.5, 0, 8.5), Vector3(0, 0, -1))
+	_fire_barrel(c + Vector3(-8.5, 0, -5.0), Vector3(1, 0, 0))
+	_fire_barrel(c + Vector3(8.5, 0, -5.0), Vector3(1, 0, 0))
+	_cube("solid", c + Vector3(0, 2.3, 10.6), Vector3(6.4, 1.2, 0.14), Color(0.1, 0.35, 0.2))
+	for sx in [-1.0, 1.0]:
+		_cube("solid", c + Vector3(2.9 * sx, 1.0, 10.66), Vector3(0.14, 2.0, 0.14), Color(0.3, 0.3, 0.32))
+	_text("ПУНКТ ЭВАКУАЦИИ", c + Vector3(0, 2.3, 10.52), Vector3(0, 0, -1), 0.55, paint, false)
+	_text("ПУНКТ ЭВАКУАЦИИ", c + Vector3(0, 2.3, 10.68), Vector3(0, 0, 1), 0.55, paint, false)
+
+
+## Разбитые машины, которые всё ещё горят.
+func _burning_wrecks() -> void:
+	var spots := [[Vector3(-2.9, 0, -24.0), 0.25], [Vector3(31.0, 0, 2.9), PI * 0.5 + 0.3],
+			[Vector3(-52.0, 0, -2.8), PI * 0.5 - 0.2], [Vector3(2.8, 0, 58.0), -0.3]]
+	for s in spots:
+		var p: Vector3 = s[0]
+		var yaw: float = s[1]
+		_vehicle(VehicleModel.car(VehicleModel.TYPES[0], Color(0.16, 0.1, 0.08), true), p, yaw)
+		var size := Vector3(1.9, 1.6, 4.4) if absf(sin(yaw)) < 0.7 else Vector3(4.4, 1.6, 1.9)
+		_body(p + Vector3(0, 0.8, 0), size)
+		var hood := p + Basis(Vector3.UP, yaw) * Vector3(0, 0, -1.4)
+		fires.append([hood + Vector3(0, 1.0, 0), 1.25])
+		_smoke(hood + Vector3(0, 2.0, 0), 0.08)
+
+
+## Следы Кати: объявления о пропаже и красные стрелки «К.» в сторону больницы.
+func _story_marks() -> void:
+	for spot in [[Vector3(5.34, 1.55, 13.0), Vector3(-1, 0, 0)], [Vector3(-5.34, 1.55, -13.0), Vector3(1, 0, 0)],
+			[Vector3(-26.0, 1.55, 5.34), Vector3(0, 0, -1)], [Vector3(52.0, 1.55, -5.34), Vector3(0, 0, 1)],
+			[Vector3(5.34, 1.55, 65.0), Vector3(-1, 0, 0)], [Vector3(-65.0, 1.55, 5.34), Vector3(0, 0, -1)]]:
+		_poster(spot[0], spot[1])
+	var red := Color(0.8, 0.06, 0.04)
+	for spot in [[Vector3(-18.0, 0.068, 2.0), PI], [Vector3(-40.0, 0.068, 2.0), PI], [Vector3(-62.0, 0.068, 2.0), PI],
+			[Vector3(-78.0, 0.075, 12.0), -PI * 0.5], [Vector3(-78.0, 0.075, 28.0), -PI * 0.5]]:
+		var label := Label3D.new()
+		label.text = "К. ───►"
+		label.font_size = 64
+		label.pixel_size = 0.9 / 64.0
+		label.modulate = red
+		label.outline_size = 0
+		label.shaded = true
+		label.position = spot[0]
+		label.rotation = Vector3(-PI * 0.5, spot[1], 0.0)
+		label.visibility_range_end = 70.0
+		add_child(label)
+
+
+## Листовка на фонарном столбе.
+func _poster(pos: Vector3, face: Vector3) -> void:
+	var size := Vector3(0.03, 0.62, 0.46) if absf(face.x) > 0.5 else Vector3(0.46, 0.62, 0.03)
+	_cube("solid", pos, size, Color(0.94, 0.92, 0.82))
+	var photo := Vector3(0.01, 0.2, 0.18) if absf(face.x) > 0.5 else Vector3(0.18, 0.2, 0.01)
+	_cube("solid", pos + face * 0.022 + Vector3(0, 0.03, 0), photo, Color(0.35, 0.28, 0.25))
+	_text("ПРОПАЛА", pos + face * 0.032 + Vector3(0, 0.22, 0), face, 0.085, Color(0.75, 0.05, 0.03))
+	_text("Катя Соколова\nмедсестра", pos + face * 0.032 + Vector3(0, -0.19, 0), face, 0.052, Color(0.08, 0.08, 0.08))
 
 
 # ---------- улицы ----------

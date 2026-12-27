@@ -15,9 +15,10 @@ const DIMS := {
 	"runner": {"hip": 0.93, "thigh": 0.46, "leg_x": 0.1, "leg_r": 0.06, "spine": 0.2, "chest": 0.3, "sh_x": 0.2, "upper": 0.36, "fore": 0.35, "arm_r": 0.038, "head_r": 0.12, "neck": 0.065, "ww": 0.105, "cw": 0.16, "cd": 0.095},
 	"bloater": {"hip": 0.76, "thigh": 0.38, "leg_x": 0.2, "leg_r": 0.135, "spine": 0.25, "chest": 0.34, "sh_x": 0.41, "upper": 0.3, "fore": 0.27, "arm_r": 0.1, "head_r": 0.135, "neck": 0.03, "ww": 0.33, "cw": 0.34, "cd": 0.24},
 	"mutant": {"hip": 1.02, "thigh": 0.52, "leg_x": 0.165, "leg_r": 0.105, "spine": 0.29, "chest": 0.43, "sh_x": 0.4, "upper": 0.44, "fore": 0.45, "arm_r": 0.085, "head_r": 0.15, "neck": 0.04, "ww": 0.19, "cw": 0.33, "cd": 0.2},
+	"boss": {"hip": 1.02, "thigh": 0.52, "leg_x": 0.17, "leg_r": 0.11, "spine": 0.29, "chest": 0.45, "sh_x": 0.42, "upper": 0.46, "fore": 0.47, "arm_r": 0.09, "head_r": 0.15, "neck": 0.045, "ww": 0.2, "cw": 0.34, "cd": 0.21},
 	"soldier": {"hip": 0.93, "thigh": 0.45, "leg_x": 0.125, "leg_r": 0.085, "spine": 0.22, "chest": 0.33, "sh_x": 0.265, "upper": 0.32, "fore": 0.3, "arm_r": 0.06, "head_r": 0.132, "neck": 0.055, "ww": 0.17, "cw": 0.215, "cd": 0.14},
 }
-const VARIANTS := {"normal": 6, "runner": 2, "bloater": 2, "mutant": 2, "soldier": 2}
+const VARIANTS := {"normal": 6, "runner": 2, "bloater": 2, "mutant": 2, "soldier": 2, "boss": 1}
 
 const SKINS := [Color(0.49, 0.56, 0.42), Color(0.58, 0.59, 0.49), Color(0.45, 0.52, 0.47), Color(0.62, 0.56, 0.48), Color(0.52, 0.53, 0.56), Color(0.55, 0.57, 0.4)]
 const BLOOD := Color(0.3, 0.015, 0.02)
@@ -70,6 +71,9 @@ static func _look(kind: String, v: int) -> Dictionary:
 			look.merge({"skin": Color(0.6, 0.63, 0.42) if v == 0 else Color(0.62, 0.55, 0.5), "shirt": Color(0.55, 0.52, 0.42) if v == 0 else Color(0.3, 0.33, 0.42), "pants": Color(0.24, 0.19, 0.14), "hair_style": 0, "torn": 0, "eye": Color(0.75, 0.95, 0.25), "eye_glow": 2.0}, true)
 		"mutant":
 			look.merge({"skin": Color(0.45, 0.36, 0.5) if v == 0 else Color(0.55, 0.3, 0.28), "shirt": Color(0.45, 0.36, 0.5) if v == 0 else Color(0.55, 0.3, 0.28), "pants": Color(0.13, 0.11, 0.11), "extra": "mutant", "barefoot": true, "torn": 1, "sleeves": "none", "hair_style": 0, "eye": Color(1.0, 0.75, 0.05), "eye_glow": 4.0}, true)
+		"boss":  # главврач Северин: мутант в рваном белом халате
+			look.merge({"skin": Color(0.52, 0.55, 0.45), "shirt": Color(0.66, 0.67, 0.62), "pants": Color(0.12, 0.13, 0.17), "shoes": Color(0.05, 0.04, 0.04), "extra": "mutant", "boss": true, "torn": 1, "sleeves": "long", "hair_style": 2, "hair": Color(0.72, 0.72, 0.7), "eye": Color(1.0, 0.08, 0.04), "eye_glow": 5.0}, true)
+			look["ribs"] = false
 		"soldier":
 			look.merge({"shirt": Color(0.27, 0.31, 0.2) if v == 0 else Color(0.33, 0.3, 0.22), "pants": Color(0.23, 0.27, 0.17) if v == 0 else Color(0.29, 0.26, 0.19), "shoes": Color(0.06, 0.055, 0.05), "extra": "soldier", "sleeves": "long", "hair_style": 0, "torn": 0, "eye": Color(1.0, 0.16, 0.08), "eye_glow": 3.0}, true)
 	return look
@@ -97,6 +101,19 @@ static func _hips(d: Dictionary, look: Dictionary) -> ArrayMesh:
 	if look["extra"] == "soldier":
 		for sx in [-1.0, 1.0]:
 			k.box(Vector3(ww * 1.05 * sx, -0.02, 0.02), Vector3(0.05, 0.11, 0.1), Color(0.14, 0.16, 0.11), 0.015)
+	if look.has("boss"):
+		# полы халата: разорваны спереди и свисают лоскутами
+		var coat: Color = look["shirt"]
+		k.skin([k.ring(Vector3(0, -0.46, 0.02), ww * 1.55, cd * 1.45, 16), k.ring(Vector3(0, -0.18, 0.01), ww * 1.28, cd * 1.18, 16), k.ring(Vector3(0, 0.08, 0), ww * 1.06, cd * 0.96, 16)], [_sh(coat, 0.62), _sh(coat, 0.85), coat], false, false)
+		k.box(Vector3(0, -0.24, -cd * 1.24), Vector3(0.11, 0.46, 0.015), _sh(look["pants"], 0.9), 0.004)
+		for i in 11:
+			var a := TAU * float(i) / 11.0
+			var p := Vector3(cos(a) * ww * 1.52, -0.46, sin(a) * cd * 1.42 + 0.02)
+			k.triangle(p + Vector3(-0.06, 0.01, 0), p + Vector3(0.06, 0.01, 0), p + Vector3(randf_range(-0.04, 0.04), -randf_range(0.07, 0.2), 0), _sh(coat, 0.55), Vector3(cos(a), 0, sin(a)))
+		k.paint(Vector3(0.12, -0.3, -cd * 1.4), 0.2, BLOOD, 0.95)
+		for i in 9:  # грязь и старые пятна, чтобы халат не светился белым
+			var p := Vector3(randf_range(-ww * 1.4, ww * 1.4), randf_range(-0.4, 0.05), -cd * 1.2 if i % 3 != 0 else cd * 1.2)
+			k.paint(p, randf_range(0.09, 0.19), Color(0.27, 0.23, 0.17), randf_range(0.45, 0.75))
 	k.paint(Vector3(randf_range(-0.1, 0.1), 0.0, -cd), 0.12, BLOOD, 0.85)
 	k.mottle(0.24)
 	return k.build(ZombieLook.material())
@@ -313,17 +330,27 @@ static func _chest(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
 			var sx := -0.07 if i % 2 == 0 else 0.07
 			var base := Vector3(sx, y, cd * 0.92)
 			k.tube(base, base + Vector3(sx * 0.6, 0.12, 0.17), 0.045, 0.0, BONE, 7)
-		for i in 4:
+		for i in (0 if look.has("boss") else 4):
 			var y := h * (0.2 + 0.14 * float(i))
 			k.tube(Vector3(-cw * 0.95, y - 0.03, -cd * 0.4), Vector3(-cw * 0.55, y, -cd * 1.15), 0.018, 0.02, BONE, 6)
 			k.tube(Vector3(-cw * 0.55, y, -cd * 1.15), Vector3(-cw * 0.08, y + 0.02, -cd * 1.14), 0.02, 0.01, BONE, 6)
+		var growth := Color(0.45, 0.13, 0.15) if look.has("boss") else Color(0.68, 0.24, 0.36)
 		for i in 9:
 			var p := Vector3(sx_ * 0.82 + randf_range(-0.09, 0.09), h * 0.9 + randf_range(-0.08, 0.14), randf_range(-0.1, 0.1))
 			var tr := randf_range(0.04, 0.09)
-			k.ball(p, Vector3(tr, tr, tr), Color(0.68, 0.24, 0.36), 9, 6)
-		for i in 6:
+			k.ball(p, Vector3(tr, tr, tr), growth, 9, 6)
+		for i in (0 if look.has("boss") else 6):
 			var x := randf_range(-cw * 0.4, cw * 0.9)
 			k.tube(Vector3(x, h * randf_range(0.1, 0.4), -cd * 1.08), Vector3(x + randf_range(-0.1, 0.1), h * randf_range(0.55, 0.9), -cd * 1.14), 0.009, 0.005, Color(0.24, 0.07, 0.3), 5)
+	if look.has("boss"):
+		# отвороты халата, бейдж и стетоскоп
+		for sx in [-1.0, 1.0]:
+			k.tube(Vector3(0.05 * sx, h * 1.02, -cd * 0.8), Vector3(0.15 * sx, h * 0.5, -cd * 1.2), 0.022, 0.012, _sh(shirt, 0.7), 6)
+			k.tube(Vector3(0.07 * sx, h * 1.04, -cd * 0.78), Vector3(0.09 * sx, h * 0.3, -cd * 1.22), 0.011, 0.011, Color(0.09, 0.09, 0.11), 6)
+		k.tube(Vector3(-0.09, h * 0.3, -cd * 1.22), Vector3(0.09, h * 0.3, -cd * 1.22), 0.011, 0.011, Color(0.09, 0.09, 0.11), 6)
+		k.ball(Vector3(0, h * 0.24, -cd * 1.24), Vector3(0.035, 0.035, 0.018), Color(0.7, 0.72, 0.76))
+		k.box(Vector3(cw * 0.6, h * 0.62, -cd * 1.2), Vector3(0.11, 0.075, 0.012), Color(0.92, 0.92, 0.95), 0.004)
+		k.box(Vector3(cw * 0.6, h * 0.645, -cd * 1.213), Vector3(0.09, 0.02, 0.004), Color(0.15, 0.3, 0.7))
 	k.paint(Vector3(randf_range(-0.05, 0.05), h * 0.95, -cd), 0.15, BLOOD, 0.95)
 	for i in 3:
 		k.paint(Vector3(randf_range(-cw, cw), randf_range(0.0, h), -cd * (1.2 if i < 2 else -1.2)), randf_range(0.07, 0.15), BLOOD, 0.85)
@@ -418,11 +445,22 @@ static func _head(d: Dictionary, look: Dictionary, kind: String) -> ArrayMesh:
 			k.box(Vector3(0, r * 0.52, -r * 0.86), Vector3(r * 0.9, r * 0.52, r * 0.3), Color(0.08, 0.09, 0.08), r * 0.11)
 			for sx in [-1.0, 1.0]:
 				k.tube(Vector3(r * 0.34 * sx, r * 0.42, -r * 0.95), Vector3(r * 0.5 * sx, r * 0.36, -r * 1.14), r * 0.17, r * 0.2, Color(0.13, 0.15, 0.11), 9)
-		"mutant":
+		"mutant" when not look.has("boss"):
 			for sx in [-1.0, 1.0]:
 				k.tube(Vector3(r * 0.5 * sx, r * 1.8, -r * 0.3), Vector3(r * 0.95 * sx, r * 2.45, -r * 0.1), r * 0.19, 0.0, BONE, 8)
 			k.ball(Vector3(-r * 0.5, r * 1.45, -r * 0.72), Vector3(r * 0.2, r * 0.18, r * 0.14), DARK, 8, 6)
 			k.ball(Vector3(r * 0.55, r * 1.5, r * 0.3), Vector3(r * 0.5, r * 0.45, r * 0.5), Color(0.66, 0.26, 0.36), 10, 7)
+	if look.has("boss"):
+		# треснувшие очки и налобный рефлектор
+		var frame := Color(0.08, 0.07, 0.07)
+		for sx in [-1.0, 1.0]:
+			var c := Vector3(r * 0.36 * sx, r * 1.02, -r * 1.04)
+			for i in 10:
+				var a0 := TAU * float(i) / 10.0
+				var a1 := TAU * float(i + 1) / 10.0
+				k.tube(c + Vector3(cos(a0), sin(a0), 0) * r * 0.22, c + Vector3(cos(a1), sin(a1), 0) * r * 0.22, r * 0.028, r * 0.028, frame, 4)
+		k.tube(Vector3(-r * 0.15, r * 1.05, -r * 1.06), Vector3(r * 0.15, r * 1.05, -r * 1.06), r * 0.028, r * 0.028, frame, 4)
+		k.ball(Vector3(0, r * 1.68, -r * 0.82), Vector3(r * 0.26, r * 0.26, r * 0.08), Color(0.82, 0.85, 0.9), 12, 8)
 	if kind == "bloater":
 		k.ball(Vector3(0, r * 0.42, -r * 0.2), Vector3(r * 1.12, r * 0.5, r * 0.9), skin, 14, 9)
 		for i in 5:
@@ -482,7 +520,7 @@ static func _upper_arm(d: Dictionary, look: Dictionary, side: float, thick: floa
 		k.tube(Vector3(0, 0, 0), Vector3(0, -u * 0.45, -0.004), r * 1.26, r * 1.12, col, 10, false)
 		k.tube(Vector3(0, -u * 0.45, -0.004), Vector3(0, -u, 0), r * 1.12, r * 0.88, col, 10, false)
 	k.ball(Vector3(0, -u, 0), Vector3(r * 0.9, r * 0.92, r * 0.92), col, 9, 6)
-	if look["extra"] == "mutant":
+	if look["extra"] == "mutant" and (side < 0.0 or not look.has("boss")):
 		for i in 3:
 			k.tube(Vector3(r * side, -u * (0.2 + 0.28 * float(i)), 0.01), Vector3(r * 2.4 * side, -u * (0.14 + 0.28 * float(i)), 0.05), r * 0.3, 0.0, BONE, 6)
 	if look["extra"] == "soldier":
@@ -539,7 +577,7 @@ static func _build(kind: String, variant: int) -> Dictionary:
 	var thick_l := 1.0
 	var thick_r := 1.0
 	var claw := 0.0
-	if kind == "mutant":
+	if kind == "mutant" or kind == "boss":
 		thick_l = 1.75
 		thick_r = 0.85
 		claw = 0.14
@@ -553,6 +591,6 @@ static func _build(kind: String, variant: int) -> Dictionary:
 		"head": _head(d, look, kind), "jaw": _jaw(d, look),
 		"armL": _upper_arm(d, look, -1.0, thick_l), "armR": _upper_arm(d, look, 1.0, thick_r),
 		"elbowL": _forearm(d, look, -1.0, thick_l, claw), "elbowR": _forearm(d, look, 1.0, thick_r, claw),
-		"eyes": _eyes(d, look, kind == "mutant"),
+		"eyes": _eyes(d, look, kind == "mutant" or kind == "boss"),
 	}
 	return {"parts": parts, "dims": d}

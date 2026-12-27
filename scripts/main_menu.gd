@@ -3,6 +3,7 @@ extends CanvasLayer
 ## «Рекорды», «Настройки». Работает, пока игра на паузе.
 
 signal play_requested
+signal continue_requested
 signal settings_changed
 signal net_host_requested
 signal net_join_requested(ip: String)
@@ -32,6 +33,7 @@ var rec_labels: Dictionary = {}
 var unlock_box: VBoxContainer
 var net_panel: Control
 var play_button: Button
+var continue_button: Button
 var net_status: Label
 var ip_edit: LineEdit
 
@@ -85,7 +87,7 @@ func _header() -> Control:
 	var title := _label("ЗОМБИ: ВЫЖИВАНИЕ", 44, GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
-	var sub := _label("Город пуст. Выживи как можно дольше.", 19, TEXT_DIM)
+	var sub := _label("Заречный закрыт на карантин. Где-то там твоя сестра.", 19, TEXT_DIM)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	var line := ColorRect.new()
@@ -99,6 +101,9 @@ func _build_main() -> Control:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
 	column.add_child(_spacer(4))
+	continue_button = _button(column, "ПРОДОЛЖИТЬ", true)
+	continue_button.pressed.connect(func(): continue_requested.emit())
+	continue_button.visible = false
 	play_button = _button(column, "ИГРАТЬ", true)
 	play_button.pressed.connect(func(): play_requested.emit())
 	var records := _button(column, "РЕКОРДЫ")
@@ -133,6 +138,15 @@ func _build_net() -> Control:
 	return column
 
 
+## Есть сохранённая глава — сверху появляется «ПРОДОЛЖИТЬ».
+func set_save(stage: int) -> void:
+	continue_button.visible = stage > 0
+	continue_button.text = "ПРОДОЛЖИТЬ: ГЛАВА %d" % (stage + 1)
+	play_button.text = "НОВАЯ ИСТОРИЯ" if stage > 0 else "ИГРАТЬ"
+	# золотая кнопка на экране одна: главное действие
+	play_button.add_theme_stylebox_override("normal", _box(FILL if stage > 0 else FILL_PRIMARY, GOLD_DIM, 2, 12, 16, 10))
+
+
 ## Статус сети: текст показывается на экране «По сети».
 func set_net_status(text: String) -> void:
 	if net_status != null:
@@ -142,6 +156,7 @@ func set_net_status(text: String) -> void:
 ## Кнопка ИГРАТЬ: хосту — когда напарник подключился, клиенту — нет (ждёт хоста).
 func set_play_state(enabled: bool, text: String) -> void:
 	if play_button != null:
+		continue_button.visible = false   # в сети сюжет начинается сначала
 		play_button.disabled = not enabled
 		play_button.text = text
 

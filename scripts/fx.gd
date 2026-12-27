@@ -361,7 +361,7 @@ func _process(delta: float) -> void:
 	var pitch := 1.0
 	if zombie.kind == "runner":
 		pitch = 1.4
-	elif zombie.kind == "bloater" or zombie.kind == "mutant":
+	elif zombie.kind == "bloater" or zombie.is_giant():
 		pitch = 0.7
 	voice(zombie.global_position, pitch)
 

@@ -33,7 +33,9 @@ const TYPES := {
 	"bloater": {"walk": 0.7, "run": 1.7, "hp": 170.0, "dmg": 18.0, "detect": 12.0, "reach": 1.9, "radius": 0.5, "height": 1.75, "armor": 1.0, "hit": 1.15, "cd": 1.5, "stride": 1.0},
 	"mutant": {"walk": 1.0, "run": 3.8, "hp": 240.0, "dmg": 32.0, "detect": 22.0, "reach": 2.2, "radius": 0.48, "height": 2.15, "armor": 0.8, "hit": 1.1, "cd": 1.4, "stride": 1.8},
 	"soldier": {"walk": 1.1, "run": 2.6, "hp": 110.0, "dmg": 14.0, "detect": 24.0, "reach": 1.6, "radius": 0.33, "height": 1.8, "armor": 0.6, "hit": 0.85, "cd": 1.1, "stride": 1.3},
+	"boss": {"walk": 1.3, "run": 3.3, "hp": 750.0, "dmg": 26.0, "detect": 70.0, "reach": 2.5, "radius": 0.55, "height": 2.2, "armor": 0.8, "hit": 1.05, "cd": 1.6, "stride": 2.0},
 }
+const BOSS_SIZE := 1.26
 const ALIASES := {"fast": "runner", "tank": "bloater"}
 const PARTS := ["hips", "legL", "legR", "kneeL", "kneeR", "spine", "chest", "head", "jaw", "armL", "armR", "elbowL", "elbowR"]
 
@@ -118,6 +120,8 @@ var die_air := 0.0             # высота подброшенного взр�
 var die_tilt := Vector3.ZERO
 var ground_h := 0.0
 var hit_flash := 0.0
+var story := false             # пришёл по сюжету: исчезнув, не возвращается в волну
+var raged := false
 var _flash_shown := 0.0
 var _stumps: Array = []
 
@@ -295,7 +299,7 @@ func _configure(kind_name: String) -> void:
 	cap_shape.height = t["height"]
 	cap_node.position.y = cap_shape.height * 0.5
 	blob.scale = Vector3.ONE * (cap_shape.radius * 2.0 / 0.6)
-	scale = Vector3.ONE * randf_range(0.95, 1.06)
+	scale = Vector3.ONE * (BOSS_SIZE if kind == "boss" else randf_range(0.95, 1.06))
 	variant = randi() % ZombieModel.variant_count(kind)
 	_apply_model()
 	limp = randf_range(0.35, 1.0)
@@ -313,6 +317,8 @@ func activate(pos: Vector3, kind_name: String, from_ground: bool = true, night: 
 		run_speed *= NIGHT_SPEED
 		scale *= NIGHT_SIZE
 	base_damage = damage
+	story = false
+	raged = false
 	_reset_pose()
 	ground_h = Body.ground_height(pos)
 	global_position = pos
@@ -431,6 +437,26 @@ func _emerge_process(delta: float) -> void:
 
 # ---------- урон и смерть ----------
 
+## Мутант и главврач: тяжёлые, не падают и не теряют ноги.
+func is_giant() -> bool:
+	return kind == "mutant" or kind == "boss"
+
+
+func hp_fraction() -> float:
+	return clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
+
+
+## Раненый главврач ускоряется и бьёт чаще.
+func enrage() -> void:
+	if raged:
+		return
+	raged = true
+	run_speed *= 1.3
+	move_speed *= 1.3
+	cooldown *= 0.7
+	get_tree().call_group("fx", "voice", global_position, 0.5)
+
+
 ## Попадание пули или взрыв. Возвращает true, если зомби погиб (тогда он падает на землю).
 ## shooter — id игрока, который стрелял (1 — игрок на этом компьютере).
 ## source — откуда прилетело: камера стрелка или центр взрыва.
@@ -479,7 +505,7 @@ func take_hit(amount: float, at: Vector3 = Vector3.ZERO, head_mult: float = 2.5,
 		died.emit(self)
 		_start_dying(-1, dir, blast)
 		return true
-	var heavy := kind == "mutant" or kind == "bloater"
+	var heavy := is_giant() or kind == "bloater"
 	var knocked := blast and plain > 12.0 or burst >= maxf(35.0, max_hp * 0.55)
 	if knocked and not heavy and not crawling and down_t < 0.0 and state != State.EMERGE:
 		_knock_down(dir)
@@ -495,11 +521,13 @@ func take_hit(amount: float, at: Vector3 = Vector3.ZERO, head_mult: float = 2.5,
 
 ## part — номер конечности * 2 + (1, если попали в нижнюю половину).
 func _damage_limb(part: int, amount: float, dir: Vector3) -> void:
+	if kind == "boss":
+		return
 	var i := part >> 1
 	var lower := part & 1
 	var leg := i >= 2
 	# толстые и тяжёлые ноги не отрываются
-	if leg and (kind == "bloater" or kind == "mutant"):
+	if leg and (kind == "bloater" or is_giant()):
 		return
 	limb_damage[i] += amount
 	var need := max_hp * (0.4 if leg else 0.35) * (1.5 if kind == "mutant" else 1.0)
@@ -673,7 +701,7 @@ func _start_dying(type: int = -1, dir: Vector3 = Vector3.ZERO, blast: bool = fal
 	if type == 5:
 		die_vel = flat * randf_range(3.5, 5.5) + Vector3(0, randf_range(3.5, 5.0), 0)
 		down_sign = -1.0 if flat.dot(-global_transform.basis.z) > 0.0 else 1.0
-		if not puppet:
+		if not puppet and kind != "boss":
 			var order := [0, 1, 2, 3]
 			order.shuffle()
 			for n in randi_range(1, 3):
@@ -682,7 +710,7 @@ func _start_dying(type: int = -1, dir: Vector3 = Vector3.ZERO, blast: bool = fal
 		die_vel = flat * 1.6
 	collision_layer = 0  # мёртвое тело не блокирует и не ловит пули
 	velocity = Vector3.ZERO
-	if last_headshot and kind != "mutant" and randf() < 0.6:
+	if last_headshot and not is_giant() and randf() < 0.6:
 		var head: Node3D = pivots["head"]
 		var at: Vector3 = head.global_position + Vector3(0, 0.12, 0)
 		head.visible = false
@@ -805,7 +833,7 @@ func _die_anim(delta: float) -> void:
 	# лужа крови под телом
 	if die_t > 0.7:
 		var grow := clampf((die_t - 0.7) / 2.2, 0.0, 1.0)
-		var size := (0.3 + 0.75 * sqrt(grow)) * (1.4 if kind == "mutant" or kind == "bloater" else 1.0)
+		var size := (0.3 + 0.75 * sqrt(grow)) * (1.4 if is_giant() or kind == "bloater" else 1.0)
 		if die_t > 5.6:
 			size *= maxf(0.05, 1.0 - (die_t - 5.6) / 1.0)
 		var back := 1.0 if death_type == 0 or death_type == 3 else (-1.0 if death_type == 1 else 0.0)
@@ -1183,7 +1211,7 @@ func _animate(delta: float, speed: float) -> void:
 	var lean := 0.12
 	if kind == "runner":
 		lean = 0.42
-	elif kind == "mutant":
+	elif is_giant():
 		lean = 0.45
 	elif kind == "bloater":
 		lean = -0.04
@@ -1243,7 +1271,7 @@ func _animate(delta: float, speed: float) -> void:
 		arm_l.x += breath * 0.06
 		arm_r.x -= breath * 0.05
 
-	if kind == "bloater" or kind == "mutant":
+	if kind == "bloater" or is_giant():
 		arm_l.z -= 0.22
 		arm_r.z += 0.22
 
@@ -1253,7 +1281,7 @@ func _animate(delta: float, speed: float) -> void:
 		var back := 1.0 - smoothstep(0.7, 1.0, attack_t)
 		var up := wind * (1.0 - hit)
 		var down := hit * back
-		if kind == "mutant":
+		if is_giant():
 			# мутант бьёт огромной левой рукой сверху
 			arm_l = Vector3(up * 3.0 + down * 0.55, 0, -0.45 * up)
 			elbow_l = up * 0.9 + down * 0.15

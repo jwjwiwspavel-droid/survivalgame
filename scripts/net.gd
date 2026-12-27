@@ -138,6 +138,12 @@ func send_hit(slot: int, amount: float, at: Vector3, head_mult: float, source: V
 		rpc_id(1, "_c_hit", slot, amount, at, head_mult, source)
 
 
+## Клиент просит хоста выпустить сюжетного зомби: зомби живут только у него.
+func send_story_spawn(kind: String, pos: Vector3) -> void:
+	if connected:
+		rpc_id(1, "_c_story", kind, pos)
+
+
 func send_boom(pos: Vector3, radius: float, dmg: float) -> void:
 	if connected:
 		rpc_id(1, "_c_boom", pos, radius, dmg)
@@ -211,6 +217,12 @@ func _c_state(d: Dictionary) -> void:
 func _c_hit(slot: int, amount: float, at: Vector3, head_mult: float, source: Vector3) -> void:
 	if main != null:
 		main.net_on_hit(slot, amount, at, head_mult, multiplayer.get_remote_sender_id(), source)
+
+
+@rpc("any_peer", "reliable")
+func _c_story(kind: String, pos: Vector3) -> void:
+	if main != null and kind in ["normal", "runner", "soldier", "bloater", "boss"]:
+		main.net_on_story_spawn(kind, pos)
 
 
 @rpc("any_peer", "reliable")

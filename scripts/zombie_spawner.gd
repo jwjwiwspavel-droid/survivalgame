@@ -157,9 +157,11 @@ func _process(delta: float) -> void:
 		var lost: float = z.get_meta("lost", 0.0)
 		lost = 0.0 if z.sees else lost + delta
 		z.set_meta("lost", lost)
-		if d > despawn_dist or lost > (25.0 if d >= 18.0 else 45.0):
+		# главврач не исчезает; брошенные позади зомби из засад исчезают, но не возвращаются
+		if z.kind != "boss" and (d > despawn_dist or lost > (25.0 if d >= 18.0 else 45.0)):
 			z.deactivate()
-			to_spawn += 1   # появится снова ближе к игроку
+			if not z.story:
+				to_spawn += 1   # появится снова ближе к игроку
 			continue
 		active += 1
 		# волна идёт на игрока, даже если его не видно
@@ -186,6 +188,49 @@ func _process(delta: float) -> void:
 				z.activate(sp, _pick_kind(night, district), true, night)
 				to_spawn -= 1
 				break
+
+
+## Зомби по сюжету (засада, оборона, главврач): берётся свободный из пула, а если пул занят —
+## самый дальний обычный.
+func spawn_story(kind: String, at: Vector3):
+	# главврач один, даже если его вызвали оба игрока
+	if kind == "boss":
+		for z in pool:
+			if z.kind == "boss" and z.active:
+				return z
+	var free = null
+	for z in pool:
+		if not z.active and not z.dying:
+			free = z
+			break
+	if free == null:
+		var far := -1.0
+		for z in pool:
+			if z.active and not z.story and _flat_dist(z.global_position, at) > far:
+				far = _flat_dist(z.global_position, at)
+				free = z
+		if free == null:
+			return null
+		free.deactivate()
+		to_spawn += 1
+	# не внутри стены или машины
+	if kind != "boss":
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(1.0, 1.4, 1.0)
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = shape
+		q.collision_mask = 1
+		var space := get_world_3d().direct_space_state
+		for i in 8:
+			q.transform = Transform3D(Basis.IDENTITY, at + Vector3(0, 0.95, 0))
+			if space.intersect_shape(q, 1).is_empty():
+				break
+			at += Vector3.FORWARD.rotated(Vector3.UP, i * 2.4) * (1.5 + i * 0.6)
+	free.set_meta("lost", 0.0)
+	free.activate(at, kind, true, false)
+	free.story = true
+	free.state = ZombieScript.State.EMERGE
+	return free
 
 
 func _start_wave() -> void:

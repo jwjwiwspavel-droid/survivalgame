@@ -21,12 +21,16 @@ const AirdropScript := preload("res://scripts/airdrop.gd")
 const NetScript := preload("res://scripts/net.gd")
 const RemotePlayerScript := preload("res://scripts/remote_player.gd")
 const BlastScript := preload("res://scripts/blast.gd")
+const StoryUiScript := preload("res://scripts/story_ui.gd")
+const AmbienceScript := preload("res://scripts/ambience.gd")
+# в какое время суток продолжается игра с каждой главы
+const CHAPTER_HOURS := [8.0, 13.0, 17.5, 19.6, 21.0]
 const Netlink := preload("res://scripts/netlink.gd")
 # сброс припасов: интервал между ящиками, секунд
 const AIRDROP_MIN := 100.0
 const AIRDROP_MAX := 160.0
 # очки за убийство по типам: сложные зомби стоят дороже
-const REWARD := {"normal": 1, "runner": 2, "soldier": 2, "bloater": 3, "mutant": 5}
+const REWARD := {"normal": 1, "runner": 2, "soldier": 2, "bloater": 3, "mutant": 5, "boss": 25}
 # бонус за зачистку волны: WAVE_BONUS_BASE + WAVE_BONUS_STEP * номер волны
 const WAVE_BONUS_BASE := 4
 const WAVE_BONUS_STEP := 2
@@ -92,8 +96,11 @@ var remote                     # второй игрок: аватар, или n
 var airdrops: Array = []
 var airdrop_timer := 110.0
 var objective_label: Label
-var ending_layer: CanvasLayer
-var ending_text: Label
+var story_ui
+var ui_layer: CanvasLayer     # HUD, кнопки и подписи: прячется на время вступления и концовки
+var journal_button: Button
+var restart_button: Button
+var in_ending := false        # идёт концовка: игрок неуязвим
 var main_menu
 var impacts
 var bank := 0          # очки за убийства, тратятся в лавке
@@ -189,6 +196,11 @@ func _ready() -> void:
 	fx.spawner = spawner
 	add_child(fx)
 
+	var ambience = AmbienceScript.new()
+	ambience.player = player
+	ambience.fires = city.fires
+	add_child(ambience)
+
 	_load_record()
 	_place_chests()
 	_place_world_props()
@@ -212,14 +224,27 @@ func _ready() -> void:
 	net.status.connect(_on_net_status)
 	net.connected_changed.connect(_on_net_connected)
 	net.session_lost.connect(_on_net_lost)
-	# сюжет: части рации, записки, эвакуация
+	# сюжет: пять глав, правила в story.gd, всё на экране — в story_ui.gd
 	story = StoryScript.new()
 	story.player = player
 	story.city = city
+	story.spawner = spawner
+	story.net = net
 	add_child(story)
 	story.setup()
+	story_ui = StoryUiScript.new()
+	story_ui.story = story
+	story_ui.day_night = day_night
+	add_child(story_ui)
 	story.message.connect(_on_story_message)
+	story.say.connect(story_ui.say)
+	story.chapter_started.connect(story_ui.show_chapter)
+	story.supply.connect(_place_airdrop)
 	story.ended.connect(_on_story_ended)
+	story_ui.intro_finished.connect(_begin_story)
+	story_ui.continue_pressed.connect(_end_continue)
+	story_ui.restart_pressed.connect(_restart)
+	story_ui.set_shown(false)
 	music = MusicScript.new()
 	music.spawner = spawner
 	music.day_night = day_night
@@ -230,10 +255,12 @@ func _ready() -> void:
 	main_menu = MainMenuScript.new()
 	add_child(main_menu)
 	main_menu.play_requested.connect(_on_play)
+	main_menu.continue_requested.connect(_on_continue)
 	main_menu.net_host_requested.connect(_net_host)
 	main_menu.net_join_requested.connect(_net_join)
 	main_menu.settings_changed.connect(_apply_settings)
 	main_menu.set_records(_menu_records())
+	main_menu.set_save(StoryScript.load_save()["stage"])
 	_apply_settings()
 	touch.visible = false
 	get_tree().paused = true  # игра ждёт в меню
@@ -375,64 +402,44 @@ func _on_story_message(text: String, seconds: float) -> void:
 	_flash(text, seconds)
 
 
-## Концовка: вертолёт прилетел. Можно продолжить игру или начать заново.
-func _build_ending() -> void:
-	ending_layer = CanvasLayer.new()
-	ending_layer.layer = 21
-	ending_layer.visible = false
-	add_child(ending_layer)
-	var dim := ColorRect.new()
-	dim.color = Color(0.0, 0.0, 0.0, 0.72)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ending_layer.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ending_layer.add_child(center)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 18)
-	center.add_child(col)
-	var title := Label.new()
-	title.text = "ВЕРТОЛЁТ ПРИЛЕТЕЛ"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 44)
-	title.add_theme_color_override("font_color", Color(0.92, 0.76, 0.42))
-	col.add_child(title)
-	ending_text = Label.new()
-	ending_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ending_text.add_theme_font_size_override("font_size", 22)
-	col.add_child(ending_text)
-	var cont := Button.new()
-	cont.text = "ПРОДОЛЖИТЬ ИГРУ"
-	cont.custom_minimum_size = Vector2(380, 64)
-	cont.add_theme_font_size_override("font_size", 24)
-	cont.pressed.connect(_end_continue)
-	col.add_child(cont)
-	var again := Button.new()
-	again.text = "НАЧАТЬ СНАЧАЛА"
-	again.custom_minimum_size = Vector2(380, 64)
-	again.add_theme_font_size_override("font_size", 24)
-	again.pressed.connect(_restart)
-	col.add_child(again)
-
-
-func _on_story_ended() -> void:
+## Концовка: камера уходит за вертолётом, зомби и интерфейс убираются.
+func _on_story_ended(all_pages: bool) -> void:
 	if dead:
 		return
+	in_ending = true
 	touch.reset_controls()
-	touch.visible = false
-	Input.emulate_mouse_from_touch = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	ending_text.text = "Ты выбрался из города.\nУбито зомби: %d    волна: %d    записок найдено: %d из %d" % [
-		spawner.kills, spawner.wave, story.notes_found, story.NOTES.size()]
-	ending_layer.visible = true
-	_set_paused(true)
+	_close_shop_silently()
+	perks.visible = false
+	get_tree().paused = false
+	_show_game_ui(false)
+	player.camera.visible = false   # оружие в руках не должно висеть в кадре
+	if not net.connected:
+		spawner.set_process(false)
+		for z in spawner.pool:
+			z.deactivate()
+	story.heli.take_off()
+	var stats := "Убито зомби: %d    волна: %d    страниц дневника: %d из %d" % [
+		spawner.kills, spawner.wave, story.pages, story.Text.DIARY.size()]
+	story_ui.play_ending(all_pages, stats)
 
 
 func _end_continue() -> void:
-	ending_layer.visible = false
-	touch.visible = true
-	Input.emulate_mouse_from_touch = false
-	get_tree().paused = false
+	in_ending = false
+	player.camera.visible = true
+	player.camera.current = true
+	_show_game_ui(true)
+	if not Netlink.is_client():
+		spawner.set_process(true)
+
+
+func _close_shop_silently() -> void:
+	shop_open = false
+	shop_layer.visible = false
+
+
+func _show_game_ui(on: bool) -> void:
+	ui_layer.visible = on
+	touch.visible = on
 
 
 # ---------- айрдропы ----------
@@ -628,20 +635,21 @@ func switch_weapon() -> void:
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
+	layer.visible = false   # появится с началом игры
 	add_child(layer)
 	# цель сюжета — под волной, по центру сверху
 	objective_label = Label.new()
 	objective_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	objective_label.offset_left = -360.0
 	objective_label.offset_right = 360.0
-	objective_label.offset_top = 240.0
+	objective_label.offset_top = 84.0
 	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	objective_label.add_theme_font_size_override("font_size", 20)
 	objective_label.add_theme_color_override("font_color", Color(0.92, 0.82, 0.55))
 	objective_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	objective_label.add_theme_constant_override("outline_size", 5)
 	layer.add_child(objective_label)
-	_build_ending()
+	ui_layer = layer
 
 	hud = HudScript.new()
 	hud.survival = survival
@@ -693,6 +701,9 @@ func _process(delta: float) -> void:
 	if sheltered:
 		survival.heal(6.0 * delta)
 
+	if in_ending:
+		survival.health = 100.0
+		return
 	if survival.health <= 0.0:
 		if not dead:
 			dead = true
@@ -700,13 +711,17 @@ func _process(delta: float) -> void:
 				net.send_dead()
 			perks.visible = false
 			music.enabled = false
+			story.active = false
+			story_ui.clear_radio()
+			story_ui.set_shown(false)
+			touch.visible = false
 			_save_record()
 			_open_menu()
 		return
 
 	_update_hint(delta)
 	_update_airdrops(delta)
-	objective_label.text = story.objective() + _airdrop_line()
+	objective_label.text = ("ЦЕЛЬ: " + story.objective() if story.active else "") + _airdrop_line()
 
 	step_noise_t -= delta
 	if step_noise_t <= 0.0:
@@ -810,7 +825,10 @@ func _build_menu() -> void:
 	column.add_child(menu_title)
 	resume_button = _menu_button(column, "ПРОДОЛЖИТЬ")
 	resume_button.pressed.connect(_close_menu)
-	_menu_button(column, "НАЧАТЬ ЗАНОВО").pressed.connect(_restart)
+	journal_button = _menu_button(column, "ДНЕВНИК КАТИ")
+	journal_button.pressed.connect(func(): story_ui.open_journal(story.pages))
+	restart_button = _menu_button(column, "В ГЛАВНОЕ МЕНЮ")
+	restart_button.pressed.connect(_restart)
 
 
 func _menu_button(parent: Control, text: String) -> Button:
@@ -823,12 +841,14 @@ func _menu_button(parent: Control, text: String) -> Button:
 
 
 func _open_menu() -> void:
-	if not started or menu_layer.visible or (perks.visible and not dead):
+	if not started or menu_layer.visible or (perks.visible and not dead) or story_ui.in_scene():
 		return
 	touch.reset_controls()
 	# на экране гибели надпись рисует HUD, поэтому заголовок пустой
-	menu_title.text = " " if dead else "ПАУЗА"
+	menu_title.text = " \n \n " if dead else "ПАУЗА"
 	resume_button.visible = not dead
+	journal_button.visible = not dead
+	journal_button.text = "ДНЕВНИК КАТИ  %d из %d" % [story.pages, story.Text.DIARY.size()]
 	menu_layer.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Input.emulate_mouse_from_touch = true  # чтобы кнопки меню нажимались пальцем
@@ -902,7 +922,7 @@ func _build_shop() -> void:
 	hint_label.add_theme_color_override("font_color", Color(1, 0.95, 0.7))
 	hint_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	hint_label.add_theme_constant_override("outline_size", 6)
-	add_child(hint_label)
+	ui_layer.add_child(hint_label)
 
 	grenade_label = Label.new()
 	grenade_label.position = Vector2(20, 208)
@@ -910,7 +930,7 @@ func _build_shop() -> void:
 	grenade_label.add_theme_color_override("font_color", Color(1, 0.9, 0.6))
 	grenade_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	grenade_label.add_theme_constant_override("outline_size", 5)
-	add_child(grenade_label)
+	ui_layer.add_child(grenade_label)
 	_refresh_hud_counts()
 
 
@@ -1003,14 +1023,38 @@ func place_trap() -> void:
 	_refresh_hud_counts()
 
 
-func _start_game() -> void:
+## resume — продолжить с сохранённой главы. В сети сюжет всегда с начала и без вступления
+## (вступление ставит игру на паузу, а в сети мир не останавливается).
+func _start_game(resume: bool = false) -> void:
 	started = true
 	music.enabled = true
-	story.start()
+	main_menu.hide_menu()
+	var save: Dictionary = StoryScript.load_save()
+	if net.connected:
+		_begin_story()
+	elif resume and int(save["stage"]) > 0:
+		_begin_story(save["stage"], save["pages"])
+	else:
+		StoryScript.write_save(0, 0)
+		_show_game_ui(false)
+		story_ui.play_intro()
+
+
+func _begin_story(from_stage: int = 0, found_pages: int = 0) -> void:
+	if from_stage > 0:
+		player.global_position = story.start_point(from_stage)
+		day_night.time_of_day = CHAPTER_HOURS[from_stage]
+		last_hour = CHAPTER_HOURS[from_stage]
+	player.camera.current = true
+	_show_game_ui(true)
+	story_ui.set_shown(true)
+	story.start(from_stage, found_pages)
+	var goal = story.target() if from_stage > 0 else null
+	if goal != null:
+		var to: Vector3 = goal - player.global_position
+		player.rotation.y = atan2(-to.x, -to.z)   # лицом к цели
 	if unlock_msg != "":
 		_flash(unlock_msg)
-	main_menu.hide_menu()
-	touch.visible = true
 	get_tree().paused = false
 
 
@@ -1022,6 +1066,7 @@ func _apply_settings() -> void:
 
 
 func _close_menu() -> void:
+	story_ui.close_journal()
 	Input.emulate_mouse_from_touch = false
 	menu_layer.visible = false
 	get_tree().paused = false
@@ -1049,6 +1094,12 @@ func _on_play() -> void:
 			return
 		net.send_start()
 	_start_game()
+
+
+func _on_continue() -> void:
+	if net.role == Netlink.ROLE_CLIENT or net.role == Netlink.ROLE_HOST:
+		return
+	_start_game(true)
 
 
 func _on_net_status(text: String) -> void:
@@ -1110,6 +1161,8 @@ func _net_over(reason: String) -> void:
 	dead = true
 	perks.visible = false
 	music.enabled = false
+	story.active = false
+	story_ui.set_shown(false)
 	_save_record()
 	_open_menu()
 	menu_title.text = reason
@@ -1179,6 +1232,11 @@ func net_on_wave(number: int, bonus: int) -> void:
 
 func net_on_start() -> void:
 	_start_game()
+
+
+## Хост: напарник просит выпустить сюжетного зомби.
+func net_on_story_spawn(kind: String, pos: Vector3) -> void:
+	spawner.spawn_story(kind, pos)
 
 
 func net_on_airdrop(pos: Vector3) -> void:
