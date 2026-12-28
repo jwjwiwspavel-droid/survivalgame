@@ -34,10 +34,10 @@ jobs:
           unzip -q godot.zip
           sudo install -m 755 Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
 
-          curl -fL -o templates.tpl "$BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpl"
+          curl -fL -o templates.tpz "$BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           TPL_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
           mkdir -p "$TPL_DIR"
-          unzip -q templates.tpl -d tpl_tmp
+          unzip -q templates.tpz -d tpl_tmp
           mv tpl_tmp/templates/* "$TPL_DIR/"
 
       - name: Create debug signing key
