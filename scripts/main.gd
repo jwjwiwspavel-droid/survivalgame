@@ -2,6 +2,7 @@ extends Node3D
 ## Сборка мира: город, игрок, день и ночь, выживание, оружие, зомби, предметы, интерфейс.
 
 const PlayerScript := preload("res://scripts/player.gd")
+const MeshKit := preload("res://scripts/meshkit.gd")
 const DayNightScript := preload("res://scripts/day_night.gd")
 const TouchScript := preload("res://scripts/touch_controls.gd")
 const SurvivalScript := preload("res://scripts/survival.gd")
@@ -125,12 +126,17 @@ var shop_msg: Label
 var grenade_label: Label
 var shop_open := false
 var started := false
+const SLOW_FPS := 24.0   # ниже — считаем, что телефон не тянет
+var fps_time := 0.0
+var fps_frames := 0
+var fps_skip := 5.0      # первые секунды не считаем: идёт загрузка
 var step_noise_t := 0.0
 
 
 func _ready() -> void:
 	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
 	SettingsScript.load_settings()
+	MeshKit.detail = 0.6 if SettingsScript.quality == 0 else 1.0  # до сборки моделей
 	SettingsScript.apply_audio()
 	seed(12345)  # город всегда одинаковый
 	day_night = DayNightScript.new()
@@ -682,7 +688,35 @@ func _build_ui() -> void:
 	layer.add_child(clock_label)
 
 
+## Если игра долго идёт медленно, сама снижает графику (пока игрок не выбрал её вручную).
+func _watch_fps(delta: float) -> void:
+	if SettingsScript.quality_manual or SettingsScript.quality == 0:
+		return
+	if not started or dead or menu_layer.visible or main_menu.visible or shop_open or perks.visible:
+		fps_time = 0.0
+		fps_frames = 0
+		return
+	if fps_skip > 0.0:
+		fps_skip -= delta
+		return
+	fps_time += delta
+	fps_frames += 1
+	if fps_time < 6.0:
+		return
+	var fps := fps_frames / fps_time
+	fps_time = 0.0
+	fps_frames = 0
+	if fps >= SLOW_FPS:
+		return
+	SettingsScript.quality -= 1
+	SettingsScript.save()
+	_apply_settings()
+	fps_skip = 4.0
+	_flash("Игра тормозит: графика снижена до «%s»" % SettingsScript.QUALITY_NAMES[SettingsScript.quality], 4.0)
+
+
 func _process(delta: float) -> void:
+	_watch_fps(delta)
 	if grenade_label:
 		_refresh_hud_counts()
 	if clock_label:
@@ -1061,6 +1095,7 @@ func _begin_story(from_stage: int = 0, found_pages: int = 0) -> void:
 ## Качество, чувствительность и громкость берутся из настроек; меняются сразу.
 func _apply_settings() -> void:
 	SettingsScript.apply_graphics(get_viewport(), day_night.sun)
+	city.apply_quality(SettingsScript.quality)
 	SettingsScript.apply_audio()
 	player.look_sens = SettingsScript.look_sensitivity()
 

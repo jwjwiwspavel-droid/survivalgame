@@ -1,6 +1,7 @@
 extends Node3D
 
 const VehicleModel := preload("res://scripts/vehicle_model.gd")
+const SettingsScript := preload("res://scripts/settings.gd")
 ## Город: здания с окнами и дверями, магазины, больница, гаражи, дома, тротуары, разметка,
 ## фонари, деревья, машины, урны. Почти всё декоративное идёт в MultiMesh (один draw call на материал).
 ## Коллизии только у зданий, деревьев, машин, чтобы зомби не ходили сквозь них.
@@ -28,6 +29,9 @@ var houses: Array = []  # открытые дома: дверь, прямоуг�
 var block_kinds := {}   # клетка квартала -> тип: apartment, shop, garage, house, hospital, park
 var _in_mat: StandardMaterial3D
 var glow := 0.0
+var low := false        # низкое качество: проще формы и мелочь не рисуется вдали
+var _grain: Texture2D   # зернистая фактура поверхностей
+var _lamps_on := true   # настоящие фонари на перекрёстке
 
 var _solid_mat: StandardMaterial3D
 var _win_mat: StandardMaterial3D
@@ -62,6 +66,7 @@ void fragment() {
 
 func build() -> void:
 	add_to_group("city")
+	low = SettingsScript.quality == 0
 	_make_materials()
 	_body(Vector3(0, -0.5, 0), Vector3(400, 1, 400))
 	_cube("solid", Vector3(0, -0.5, 0), Vector3(400, 1, 400), Color(0.2, 0.22, 0.16))
@@ -108,9 +113,23 @@ func _process(delta: float) -> void:
 	_lamp_mat.emission_energy_multiplier = glow * 2.5
 	for l in _lights:
 		l.light_energy = glow * 2.2
+		# погашенный фонарь всё равно считается для каждого объекта рядом, поэтому прячем
+		l.visible = _lamps_on and glow > 0.02
 	_pool_mat.set_shader_parameter("strength", glow)
 	for pool in _pools:
 		pool.visible = glow > 0.02
+
+
+## То, что переключается на ходу: фактура поверхностей и фонари.
+## Формы и дальность мелочи меняются после перезапуска игры.
+func apply_quality(q: int) -> void:
+	_lamps_on = q > 0
+	var grain_on := q > 0
+	if _solid_mat.uv1_triplanar != grain_on:
+		# фактура стоит три выборки текстуры на каждый пиксель
+		_solid_mat.uv1_triplanar = grain_on
+		_solid_mat.albedo_texture = _grain if grain_on else null
+		_solid_mat.albedo_color = Color.WHITE if grain_on else Color(0.84, 0.84, 0.84)
 
 
 # ---------- низкоуровневые помощники ----------
@@ -142,6 +161,7 @@ func _make_materials() -> void:
 	_solid_mat.uv1_triplanar = true
 	_solid_mat.uv1_world_triplanar = true
 	_solid_mat.uv1_scale = Vector3(0.3, 0.3, 0.3)
+	_grain = grain
 
 	_win_mat = StandardMaterial3D.new()
 	_win_mat.vertex_color_use_as_albedo = true
@@ -180,16 +200,16 @@ func _body(pos: Vector3, size: Vector3) -> void:
 	add_child(sb)
 
 
-func _multi_chunked(mesh: Mesh, xforms: Array, colors: Array, mat: Material, tiny: bool = false) -> void:
+func _multi_chunked(mesh: Mesh, xforms: Array, colors: Array, mat: Material, shadows: bool = true, range_end: float = 0.0, chunk: float = CHUNK) -> void:
 	var cells := {}
 	for i in xforms.size():
 		var origin: Vector3 = xforms[i].origin
-		var cell := Vector2i(floori(origin.x / CHUNK), floori(origin.z / CHUNK))
+		var cell := Vector2i(floori(origin.x / chunk), floori(origin.z / chunk))
 		if not cells.has(cell):
 			cells[cell] = []
 		cells[cell].append(i)
 	for cell in cells:
-		var middle := Vector3((cell.x + 0.5) * CHUNK, 0.0, (cell.y + 0.5) * CHUNK)
+		var middle := Vector3((cell.x + 0.5) * chunk, 0.0, (cell.y + 0.5) * chunk)
 		var part_xf: Array = []
 		var part_col: Array = []
 		for i in cells[cell]:
@@ -199,10 +219,11 @@ func _multi_chunked(mesh: Mesh, xforms: Array, colors: Array, mat: Material, tin
 			part_col.append(colors[i])
 		var inst := _multi(mesh, part_xf, part_col, mat)
 		inst.position = middle
-		if tiny:
-			# мелочь не отбрасывает тени и пропадает вдали
+		if not shadows:
 			inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			inst.visibility_range_end = 110.0
+		if range_end > 0.0:
+			inst.visibility_range_end = range_end
+			inst.visibility_range_end_margin = 4.0
 
 
 func _multi(mesh: Mesh, xforms: Array, colors: Array, mat: Material) -> MultiMeshInstance3D:
@@ -226,18 +247,28 @@ func _flush() -> void:
 	unit.size = Vector3.ONE
 	var mats := {"solid": _solid_mat, "window": _win_mat, "lamp": _lamp_mat, "inside": _in_mat, "tiny": _solid_mat}
 	for key in _xf:
-		_multi_chunked(unit, _xf[key], _cols[key], mats[key], key == "tiny")
+		match key:
+			"tiny":
+				# мелочь не отбрасывает тени и пропадает вдали
+				_multi_chunked(unit, _xf[key], _cols[key], mats[key], false, 60.0 if low else 110.0, 32.0 if low else CHUNK)
+			"inside":
+				_multi_chunked(unit, _xf[key], _cols[key], mats[key], false, 60.0 if low else 0.0, 32.0 if low else CHUNK)
+			"window", "lamp":
+				# плоские накладки на стенах: их тени не видно
+				_multi_chunked(unit, _xf[key], _cols[key], mats[key], false)
+			_:
+				_multi_chunked(unit, _xf[key], _cols[key], mats[key])
 	var sph := SphereMesh.new()
 	sph.radius = 1.0
 	sph.height = 2.0
-	sph.radial_segments = 8
-	sph.rings = 4
+	sph.radial_segments = 6 if low else 8
+	sph.rings = 3 if low else 4
 	_multi_chunked(sph, _sph_xf, _sph_cols, _solid_mat)
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.5
 	cyl.bottom_radius = 0.5
 	cyl.height = 1.0
-	cyl.radial_segments = 12
+	cyl.radial_segments = 8 if low else 12
 	cyl.rings = 1
 	_multi_chunked(cyl, _cyl_xf, _cyl_cols, _solid_mat)
 	_flush_pools()
@@ -254,7 +285,7 @@ func _flush_pools() -> void:
 	white.resize(_pool_xf.size())
 	white.fill(Color.WHITE)
 	var first := get_child_count()
-	_multi_chunked(quad, _pool_xf, white, _pool_mat, true)
+	_multi_chunked(quad, _pool_xf, white, _pool_mat, false, 110.0)
 	for i in range(first, get_child_count()):
 		_pools.append(get_child(i))
 
@@ -383,7 +414,7 @@ func _vehicle(mesh: ArrayMesh, pos: Vector3, yaw: float) -> void:
 	mi.mesh = mesh
 	mi.position = pos
 	mi.rotation.y = yaw
-	mi.visibility_range_end = 130.0
+	mi.visibility_range_end = 90.0 if low else 130.0
 	add_child(mi)
 
 

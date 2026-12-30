@@ -3,6 +3,7 @@ extends Node3D
 ## На новой волне сундук закрывается и наполняется снова.
 
 const PickupScript := preload("res://scripts/pickup.gd")
+const MeshMerge := preload("res://scripts/mesh_merge.gd")
 const KINDS := ["food", "water", "medkit", "ammo", "ammo"]
 
 var opened := false
@@ -48,6 +49,8 @@ func _ready() -> void:
 	mat_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat_glow.albedo_color = Color(1.0, 0.85, 0.25)
 	lock_light = _box(lid, Vector3(0.1, 0.05, 0.1), Vector3(0, 0.215, 0.35), mat_glow)
+	# три десятка досок и полос склеиваются в несколько мешей
+	MeshMerge.merge(self, "chest", [lock_light], 75.0)
 
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()

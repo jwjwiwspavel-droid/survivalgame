@@ -8,6 +8,13 @@ var cols := PackedColorArray()
 var idx := PackedInt32Array()
 
 static var _mats := {}
+static var detail := 1.0   # меньше 1 — меньше граней и без фасок: для слабых телефонов
+
+
+static func _seg(n: int, least: int) -> int:
+	if detail >= 1.0:
+		return n
+	return clampi(roundi(n * detail), mini(n, least), n)
 
 
 ## Общий материал для мешей с цветами вершин.
@@ -82,7 +89,8 @@ func triangle(a: Vector3, b: Vector3, c: Vector3, col: Color, out_dir: Vector3) 
 ## Коробка со скошенными краями (bevel): даёт блики на гранях и выглядит мягче куба.
 func box(center: Vector3, size: Vector3, col: Color, bevel: float = 0.0, basis: Basis = Basis.IDENTITY) -> void:
 	var h: Vector3 = size * 0.5
-	var b := minf(bevel, minf(h.x, minf(h.y, h.z)) * 0.9)
+	# скошенный куб — это 44 треугольника вместо 12
+	var b := minf(bevel, minf(h.x, minf(h.y, h.z)) * 0.9) if detail >= 1.0 else 0.0
 	var faces := {}
 	for axis in 3:
 		for side in 2:
@@ -142,6 +150,7 @@ func tube(p0: Vector3, p1: Vector3, r0: float, r1: float, col: Color, sides: int
 	if length < 0.0001:
 		return
 	var dir: Vector3 = axis / length
+	sides = _seg(sides, 5)
 	var helper := Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP
 	var u: Vector3 = dir.cross(helper).normalized()
 	var w: Vector3 = dir.cross(u)
@@ -175,6 +184,8 @@ func tube(p0: Vector3, p1: Vector3, r0: float, r1: float, col: Color, sides: int
 
 ## Эллипсоид.
 func ball(center: Vector3, radii: Vector3, col: Color, seg: int = 10, rings: int = 7, basis: Basis = Basis.IDENTITY) -> void:
+	seg = _seg(seg, 6)
+	rings = _seg(rings, 4)
 	var first := verts.size()
 	for r in rings + 1:
 		var th := PI * float(r) / float(rings)
@@ -194,6 +205,7 @@ func ball(center: Vector3, radii: Vector3, col: Color, seg: int = 10, rings: int
 func ring(center: Vector3, half_w: float, half_d: float, sides: int, power: float = 2.0) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var e := 2.0 / power
+	sides = _seg(sides, 8)
 	for i in sides:
 		var a := TAU * (float(i) + 0.5) / float(sides)
 		var c := cos(a)

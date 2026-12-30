@@ -12,6 +12,8 @@ const RING_COLORS := {
 	"bandage": Color(0.92, 0.92, 0.88),
 }
 
+const MeshMerge := preload("res://scripts/mesh_merge.gd")
+
 static var mat_cache := {}
 
 var kind := "food"
@@ -49,6 +51,10 @@ func _ready() -> void:
 			base_h = 0.0
 			spin = false
 
+	# ящик из воздушного сброса должно быть видно издалека
+	var view_range := 0.0 if kind == "crate" else 55.0
+	MeshMerge.merge(item, "pickup_" + kind, [], view_range)
+
 	# светящееся кольцо на земле
 	var ring := StandardMaterial3D.new()
 	var rc: Color = RING_COLORS[kind]
@@ -56,6 +62,9 @@ func _ready() -> void:
 	ring.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cyl(self, 0.6, 0.6, 0.012, Vector3(0, 0.03, 0), ring)
+	for c in get_children():
+		if c is MeshInstance3D:
+			c.visibility_range_end = view_range
 
 	var cs := CollisionShape3D.new()
 	var sph := SphereShape3D.new()

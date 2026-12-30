@@ -58,6 +58,7 @@ func _ready() -> void:
 	_light.light_color = Color(0.8, 0.88, 1.0)
 	_light.light_energy = 0.0
 	_light.shadow_enabled = false
+	_light.visible = false
 	add_child(_light)
 
 	var layer := CanvasLayer.new()
@@ -65,6 +66,7 @@ func _ready() -> void:
 	add_child(layer)
 	_flash_rect = ColorRect.new()
 	_flash_rect.color = Color(0.85, 0.9, 1.0, 0.0)
+	_flash_rect.visible = false
 	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_flash_rect)
@@ -112,9 +114,8 @@ func _process(delta: float) -> void:
 	if _flash_t > 0.0:
 		_flash_t = maxf(_flash_t - delta, 0.0)
 		_update_flash()
-	elif _light.light_energy > 0.0 or _flash_rect.color.a > 0.0:
-		_light.light_energy = 0.0
-		_flash_rect.color.a = 0.0
+	elif _light.visible or _flash_rect.visible:
+		_set_flash(0.0, 0.0)
 
 
 ## Сухо и дождь сменяют друг друга; ночью дождь обычно дольше.
@@ -137,7 +138,7 @@ func _strike() -> void:
 	_thunder_t = randf_range(0.8, 2.6)     # гром приходит с задержкой: чем дальше, тем позже
 	_strike_t = randf_range(8.0, 16.0) if night else randf_range(22.0, 40.0)
 	if not night:
-		_light.light_energy = 0.0
+		_set_flash(_flash_rect.color.a, 0.0)
 
 
 ## Вспышка ночью освещает толпу: зомби рядом с игроком, а если их нет — дом у дороги.
@@ -170,10 +171,17 @@ func _update_flash() -> void:
 	var k := clampf(_flash_t / FLASH_TIME, 0.0, 1.0)
 	# короткие вспышки подряд, как настоящая молния
 	var flick := 1.0 if fmod(_flash_t * 12.0, 1.0) > 0.45 else 0.25
-	_flash_rect.color.a = (0.35 if night else 0.22) * k * flick
+	_set_flash((0.35 if night else 0.22) * k * flick, 9.0 * k * flick if night else 0.0)
 	if night:
 		_light.global_position = _strike_pos
-		_light.light_energy = 9.0 * k * flick
+
+
+## Белая вспышка на экране и свет молнии. Выключенные прячутся, чтобы не стоили ничего.
+func _set_flash(alpha: float, energy: float) -> void:
+	_flash_rect.color.a = alpha
+	_flash_rect.visible = alpha > 0.0
+	_light.light_energy = energy
+	_light.visible = energy > 0.0
 
 
 func _check_quality() -> void:
@@ -191,8 +199,7 @@ func _check_quality() -> void:
 	_thunder_t = -1.0
 	_rain.emitting = false
 	_rain.visible = false
-	_light.light_energy = 0.0
-	_flash_rect.color.a = 0.0
+	_set_flash(0.0, 0.0)
 	_rain_sound.stop()
 	if day_night != null:
 		day_night.storm = 0.0

@@ -12,6 +12,7 @@ signal wave_cleared(number: int)
 signal zombie_killed(kind: String, shooter: int)
 
 @export var pool_size := 16
+const LOW_CAP := 10   # на низком качестве одновременно живых зомби не больше
 @export var spawn_min := 9.0
 @export var spawn_max := 30.0
 @export var despawn_dist := 90.0
@@ -177,6 +178,8 @@ func _process(delta: float) -> void:
 		return
 
 	var cap := mini(4 + wave, pool_size if night else pool_size - 3)
+	if SettingsScript.quality == 0:
+		cap = mini(cap, LOW_CAP)
 	timer -= delta
 	if timer <= 0.0 and active < cap:
 		timer = maxf(0.6, 2.0 - 0.12 * wave)
@@ -199,10 +202,14 @@ func spawn_story(kind: String, at: Vector3):
 			if z.kind == "boss" and z.active:
 				return z
 	var free = null
+	var alive := 0
 	for z in pool:
-		if not z.active and not z.dying:
+		if z.active:
+			alive += 1
+		elif free == null and not z.dying:
 			free = z
-			break
+	if SettingsScript.quality == 0 and kind != "boss" and alive >= LOW_CAP:
+		free = null   # заменим самого дальнего вместо того, чтобы добавить ещё одного
 	if free == null:
 		var far := -1.0
 		for z in pool:

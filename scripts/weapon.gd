@@ -11,6 +11,7 @@ var hold_pos := Vector3(0.26, -0.27, -0.55)
 var aim_pos := Vector3(0.0, -0.085, -0.5)
 const GRIP_TILT := -0.2
 const Hearing := preload("res://scripts/hearing.gd")
+const MeshMerge := preload("res://scripts/mesh_merge.gd")
 var mag_rest_y := -0.2
 var mag_rest_z := 0.115
 var hand_off := Vector3(-0.18, -0.55, 0.3)
@@ -438,6 +439,8 @@ func _glow(color: Color, energy: float) -> StandardMaterial3D:
 
 ## Пулы гильз и дымков: создаются один раз и переиспользуются.
 func _build_effects() -> void:
+	# модель готова: склеиваем детали (до копирования магазина)
+	MeshMerge.merge(model, "gun_" + title)
 	# копии магазина, которые падают при перезарядке
 	for i in 2:
 		var fallen: Node3D = mag_node.duplicate()

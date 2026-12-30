@@ -1,6 +1,8 @@
 extends Control
 ## HUD: полоски здоровья, голода и жажды, прицел, патроны, экран гибели.
 
+const SettingsScript := preload("res://scripts/settings.gd")
+
 var survival
 var weapon
 var spawner
@@ -59,7 +61,12 @@ func _draw() -> void:
 		return
 	var f := ThemeDB.fallback_font
 	var s := get_viewport_rect().size
-	draw_texture_rect(vignette, Rect2(Vector2.ZERO, s), false, Color(0, 0, 0, 0.45))
+	# затемнение краёв — полупрозрачный слой на весь экран, слабому телефону он дорог
+	if SettingsScript.quality > 0:
+		draw_texture_rect(vignette, Rect2(Vector2.ZERO, s), false, Color(0, 0, 0, 0.45))
+	if SettingsScript.show_fps:
+		draw_string_outline(f, Vector2(s.x * 0.5 - 60, 16), "FPS: %d" % Engine.get_frames_per_second(), HORIZONTAL_ALIGNMENT_CENTER, 120, 14, 4, Color.BLACK)
+		draw_string(f, Vector2(s.x * 0.5 - 60, 16), "FPS: %d" % Engine.get_frames_per_second(), HORIZONTAL_ALIGNMENT_CENTER, 120, 14, Color(0.6, 1.0, 0.6))
 	if pain > 0.0:
 		draw_texture_rect(vignette, Rect2(Vector2.ZERO, s), false, Color(0.8, 0.0, 0.0, pain))
 	_bar(Vector2(20, 56), "ЗДОРОВЬЕ", survival.health, Color(0.85, 0.2, 0.2), f)

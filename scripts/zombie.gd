@@ -225,6 +225,9 @@ func _build_skeleton() -> void:
 	eyes = MeshInstance3D.new()
 	eyes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	head.add_child(eyes)
+	# мелкие детали головы вдали не видно — не тратим на них вызовы отрисовки
+	meshes["jaw"].visibility_range_end = 18.0
+	eyes.visibility_range_end = 45.0
 
 
 func _apply_model() -> void:

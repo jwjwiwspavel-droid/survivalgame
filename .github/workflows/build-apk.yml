@@ -67,6 +67,16 @@ jobs:
           test -s build/zombie_survival.apk
           ls -lh build/
 
+      # без разрешения INTERNET игра по сети на телефоне не работает
+      - name: Check APK permissions and architectures
+        run: |
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging build/zombie_survival.apk > badging.log
+          grep -E "^(package:|sdkVersion|targetSdkVersion|uses-permission|native-code)" badging.log
+          for need in "android.permission.INTERNET" "arm64-v8a" "armeabi-v7a"; do
+            grep -q "$need" badging.log || { echo "В APK нет: $need"; exit 1; }
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: zombie-survival-apk

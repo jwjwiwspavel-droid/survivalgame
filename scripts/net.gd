@@ -26,13 +26,43 @@ func _ready() -> void:
 
 
 ## Адрес этого устройства в локальной сети, чтобы напарник мог подключиться.
+## У телефона адресов бывает несколько (мобильный интернет, VPN, Wi-Fi), поэтому
+## сначала ищем Wi-Fi или точку доступа.
 func local_address() -> String:
-	for a in IP.get_local_addresses():
-		var s := str(a)
-		if s.contains(":") or s.begins_with("127.") or s.begins_with("169.254."):
-			continue
-		return s
-	return ""
+	var best := ""
+	var best_score := 0
+	for iface in IP.get_local_interfaces():
+		var nm := str(iface.get("name", "")).to_lower()
+		for a in iface.get("addresses", []):
+			var score := _address_score(nm, str(a))
+			if score > best_score:
+				best_score = score
+				best = str(a)
+	return best
+
+
+## Чем больше число, тем вероятнее напарник достучится по этому адресу. 0 — не годится.
+static func _address_score(iface: String, address: String) -> int:
+	if address.contains(":") or address.begins_with("127.") or address.begins_with("169.254.") \
+			or address.begins_with("0."):
+		return 0
+	# мобильный интернет и VPN: напарник по этим адресам не подключится
+	for p in ["rmnet", "ccmni", "pdp", "tun", "ppp", "dummy", "clat", "v4-"]:
+		if iface.begins_with(p):
+			return 0
+	var second := int(address.get_slice(".", 1))
+	var private_net := address.begins_with("192.168.") or address.begins_with("10.") \
+		or (address.begins_with("172.") and second >= 16 and second <= 31)
+	var score := 1
+	for p in ["wlan", "swlan", "softap", "ap", "eth", "en"]:
+		if iface.begins_with(p):
+			score = 4
+			break
+	if private_net:
+		score += 1
+	if address.begins_with("192.168."):
+		score += 1
+	return score
 
 
 ## Создать игру и ждать напарника.
@@ -41,13 +71,17 @@ func host() -> bool:
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(PORT, 1)
 	if err != OK:
-		status.emit("Не удалось открыть порт %d (код %d)" % [PORT, err])
+		status.emit("Не удалось открыть порт %d (код %d). Закройте игру полностью и запустите снова" % [PORT, err])
 		return false
 	multiplayer.multiplayer_peer = peer
 	_connect_signals()
 	role = Netlink.ROLE_HOST
 	Netlink.attach(role, self)
-	status.emit("Игра создана. Адрес для напарника: %s" % local_address())
+	var address := local_address()
+	if address.is_empty():
+		status.emit("Игра создана, но Wi-Fi не найден. Подключитесь к Wi-Fi или включите точку доступа и создайте игру заново")
+	else:
+		status.emit("Игра создана. Адрес для напарника: %s" % address)
 	return true
 
 

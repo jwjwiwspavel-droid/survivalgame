@@ -3,6 +3,8 @@ extends Node3D
 
 signal entered(stand)
 
+const MeshMerge := preload("res://scripts/mesh_merge.gd")
+
 var armed := true  # лавка откроется снова только после того, как игрок отойдёт
 
 
@@ -40,6 +42,7 @@ func _ready() -> void:
 		mi.position = Vector3(-0.42 + float(i) * 0.42, 1.04, 0.1)
 		add_child(mi)
 	_box(Vector3(1.2, 0.22, 0.02), Vector3(0, 1.3, 0.46), sign_mat)
+	MeshMerge.merge(self, "shop")
 
 	var label := Label3D.new()
 	label.text = "ГРАНАТЫ"

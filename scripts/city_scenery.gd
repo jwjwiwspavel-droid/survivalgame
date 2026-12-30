@@ -132,7 +132,7 @@ func _smoke(pos: Vector3, dark: float) -> void:
 		_smoke_mesh.material = mat
 	var p := CPUParticles3D.new()
 	p.mesh = _smoke_mesh
-	p.amount = 14
+	p.amount = 8 if low else 14
 	p.lifetime = 3.5
 	p.preprocess = 3.5
 	p.direction = Vector3.UP

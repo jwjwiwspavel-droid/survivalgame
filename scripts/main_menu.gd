@@ -27,6 +27,7 @@ var records_panel: Control
 var settings_panel: Control
 var quality_buttons: Array = []
 var difficulty_buttons: Array = []
+var fps_button: Button
 var sens_label: Label
 var vol_label: Label
 var rec_labels: Dictionary = {}
@@ -215,6 +216,12 @@ func _build_settings() -> Control:
 		b.pressed.connect(_set_quality.bind(i))
 		row.add_child(b)
 		quality_buttons.append(b)
+	var hint := _label("Тормозит — выберите НИЗКОЕ и перезапустите игру", 17, TEXT_DIM)
+	column.add_child(hint)
+	fps_button = _choice("СЧЁТЧИК FPS")
+	fps_button.custom_minimum_size = Vector2(230, 58)
+	fps_button.pressed.connect(_toggle_fps)
+	column.add_child(fps_button)
 
 	var sens_row := _slider_row(column, "Чувствительность", 0.4, 2.5, 0.05, SettingsScript.sensitivity)
 	sens_label = sens_row[0]
@@ -376,6 +383,13 @@ func _set_difficulty(i: int) -> void:
 
 func _set_quality(i: int) -> void:
 	SettingsScript.quality = i
+	SettingsScript.quality_manual = true  # дальше игра сама качество не меняет
+	_refresh()
+	_changed()
+
+
+func _toggle_fps() -> void:
+	SettingsScript.show_fps = not SettingsScript.show_fps
 	_refresh()
 	_changed()
 
@@ -397,6 +411,7 @@ func _refresh() -> void:
 		quality_buttons[i].button_pressed = (i == SettingsScript.quality)
 	for i in difficulty_buttons.size():
 		difficulty_buttons[i].button_pressed = (i == SettingsScript.difficulty)
+	fps_button.button_pressed = SettingsScript.show_fps
 	sens_label.text = "Чувствительность: %d%%" % roundi(SettingsScript.sensitivity * 100.0)
 	vol_label.text = "Громкость: %d%%" % roundi(SettingsScript.volume * 100.0)
 
